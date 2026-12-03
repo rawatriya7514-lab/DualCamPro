@@ -16,9 +16,11 @@ import androidx.camera.core.Camera
 import androidx.camera.core.CameraControl
 import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ConcurrentCamera
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.Preview
 import androidx.camera.core.SurfaceOrientedMeteringPointFactory
+import androidx.camera.core.UseCaseGroup
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -56,6 +58,16 @@ class SingleCameraController(
     private var camera: Camera? = null
     private var videoCapture: VideoCapture<Recorder>? = null
     private var activeRecording: Recording? = null
+    private var secondaryPreviewView: PreviewView? = null
+    private var onConcurrentDualStateChanged: ((Boolean) -> Unit)? = null
+
+    fun setSecondaryPreviewView(
+        view: PreviewView?,
+        onConcurrentState: ((Boolean) -> Unit)? = null
+    ) {
+        secondaryPreviewView = view
+        onConcurrentDualStateChanged = onConcurrentState
+    }
 
     var currentLensFacing: Int = CameraSelector.LENS_FACING_BACK
         private set
@@ -158,12 +170,59 @@ class SingleCameraController(
                 VideoCapture.withOutput(recorder).also { videoCapture = it }
             }
 
-            camera = provider.bindToLifecycle(
-                lifecycleOwner,
-                cameraSelector,
-                preview,
-                captureToBind
-            )
+            val secView = secondaryPreviewView
+            var boundConcurrently = false
+            if (secView != null) {
+                val oppositeLens = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
+                    CameraSelector.LENS_FACING_FRONT
+                } else {
+                    CameraSelector.LENS_FACING_BACK
+                }
+                val oppositeSelector = CameraSelector.Builder()
+                    .requireLensFacing(oppositeLens)
+                    .build()
+                val concurrentPair = provider.availableConcurrentCameraInfos.firstOrNull { infos ->
+                    cameraSelector.filter(infos).isNotEmpty() && oppositeSelector.filter(infos).isNotEmpty()
+                }
+                if (concurrentPair != null) {
+                    try {
+                        val secondaryPreview = Preview.Builder()
+                            .setResolutionSelector(previewResolutionSelector)
+                            .build()
+                            .also { it.setSurfaceProvider(secView.surfaceProvider) }
+
+                        val primaryGroup = UseCaseGroup.Builder()
+                            .addUseCase(preview)
+                            .addUseCase(captureToBind)
+                            .build()
+                        val secondaryGroup = UseCaseGroup.Builder()
+                            .addUseCase(secondaryPreview)
+                            .build()
+                        val configs = listOf(
+                            ConcurrentCamera.SingleCameraConfig(cameraSelector, primaryGroup, lifecycleOwner),
+                            ConcurrentCamera.SingleCameraConfig(oppositeSelector, secondaryGroup, lifecycleOwner)
+                        )
+                        val concurrentCamera = provider.bindToLifecycle(configs)
+                        camera = concurrentCamera.cameras.firstOrNull()
+                        boundConcurrently = true
+                        onConcurrentDualStateChanged?.invoke(true)
+                        Log.i(TAG, "Concurrent Dual Camera bound cleanly (primary=$lensFacing, secondary=$oppositeLens)")
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "Concurrent Dual bind unsupported with current stream config, falling back to single bind: ${t.message}")
+                        provider.unbindAll()
+                    }
+                }
+            }
+
+            if (!boundConcurrently) {
+                camera = provider.bindToLifecycle(
+                    lifecycleOwner,
+                    cameraSelector,
+                    preview,
+                    captureToBind
+                )
+                onConcurrentDualStateChanged?.invoke(false)
+            }
 
             // Re-apply torch if needed (back lens only)
             if (isTorchEnabled && lensFacing == CameraSelector.LENS_FACING_BACK) {

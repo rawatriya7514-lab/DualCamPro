@@ -1,8 +1,6 @@
 package com.antigravity.dualcam.ui
 
 import android.Manifest
-import android.animation.ObjectAnimator
-import android.animation.ValueAnimator
 import android.app.ActivityOptions
 import android.app.AlertDialog
 import android.content.Intent
@@ -69,7 +67,6 @@ class MainActivity : AppCompatActivity() {
     private var currentCameraState = CameraState()
     private var currentRecordingState = RecordingState.IDLE
     private var isCameraSwitchInProgress = false
-    private var recRingPulseAnim: ObjectAnimator? = null
     private var countdownJob: Job? = null
     private var toneGen: ToneGenerator? = null
 
@@ -159,20 +156,30 @@ class MainActivity : AppCompatActivity() {
             }
         )
 
-        // 3. Setup Dual Camera Controller (Genuine Hardware Concurrent Camera2 Engine)
+        // 3. Setup Dual Camera Controller (CameraX ConcurrentCamera + Per-Lens Snapshot Fallback)
         dualCameraController = DualCameraController(
             context = this,
             singleCameraController = singleCameraController,
-            pipTexture = binding.pipTexture,
-            splitTexture = binding.secondarySplitTexture,
+            pipPreviewView = binding.pipPreview,
+            splitPreviewView = binding.secondarySplitPreview,
             capabilities = cameraCapabilities,
             onSecondarySnapshotReady = { bitmap ->
                 runOnUiThread {
-                    binding.ivPipSnapshot.setImageBitmap(bitmap)
-                    binding.ivPipSnapshot.visibility = View.VISIBLE
-                    binding.ivSplitSnapshot.setImageBitmap(bitmap)
-                    binding.ivSplitSnapshot.visibility = View.VISIBLE
-                    binding.splitInteractiveOverlay.visibility = View.GONE
+                    if (bitmap != null) {
+                        binding.ivPipSnapshot.setImageBitmap(bitmap)
+                        binding.ivPipSnapshot.visibility = View.VISIBLE
+                        binding.ivSplitSnapshot.setImageBitmap(bitmap)
+                        binding.ivSplitSnapshot.visibility = View.VISIBLE
+                        binding.splitInteractiveOverlay.visibility = View.GONE
+                    } else {
+                        binding.ivPipSnapshot.setImageDrawable(null)
+                        binding.ivPipSnapshot.visibility = View.GONE
+                        binding.ivSplitSnapshot.setImageDrawable(null)
+                        binding.ivSplitSnapshot.visibility = View.GONE
+                        if (currentCameraState.layoutMode.isSplit) {
+                            binding.splitInteractiveOverlay.visibility = View.VISIBLE
+                        }
+                    }
                 }
             },
             onHardwareDualStateChanged = { isStreaming ->
@@ -345,18 +352,14 @@ class MainActivity : AppCompatActivity() {
 
         val snapshot = binding.primaryPreview.bitmap
         if (snapshot != null) {
+            // Cache the leaving lens frame cleanly so single-HAL fallback never mirrors active lens
+            dualCameraController.cacheSnapshotForLens(singleCameraController.currentLensFacing, snapshot)
             binding.ivSwitchTransition.setImageBitmap(snapshot)
             binding.ivSwitchTransition.visibility = View.VISIBLE
             binding.ivSwitchTransition.alpha = 1f
             binding.ivSwitchTransition.rotationY = 0f
             binding.ivSwitchTransition.scaleX = 1f
             binding.ivSwitchTransition.scaleY = 1f
-
-            binding.ivPipSnapshot.setImageBitmap(snapshot)
-            binding.ivSplitSnapshot.setImageBitmap(snapshot)
-            binding.ivPipSnapshot.visibility = View.VISIBLE
-            binding.ivSplitSnapshot.visibility = View.VISIBLE
-            binding.splitInteractiveOverlay.visibility = View.GONE
         }
 
         binding.ivFlipIcon.animate()
@@ -368,11 +371,6 @@ class MainActivity : AppCompatActivity() {
         val distance = 6000f * resources.displayMetrics.density
         binding.ivSwitchTransition.cameraDistance = distance
         binding.primaryPreview.cameraDistance = distance
-
-        // Release secondary Camera2 stream BEFORE CameraX opens the opposite lens in dual modes
-        if (currentCameraState.layoutMode.isDual) {
-            dualCameraController.stopDualStreaming()
-        }
 
         binding.ivSwitchTransition.animate()
             .rotationY(90f)
@@ -628,23 +626,15 @@ class MainActivity : AppCompatActivity() {
         when (state) {
             RecordingState.RECORDING -> {
                 if (previousState != RecordingState.RECORDING) {
-                    binding.btnRecord.animate()
-                        .scaleX(1.06f)
-                        .scaleY(1.06f)
-                        .setDuration(220)
-                        .setInterpolator(OvershootInterpolator(1.5f))
+                    binding.recordInner.setBackgroundResource(R.drawable.btn_record_stop_inner)
+                    binding.recordInner.animate()
+                        .scaleX(0.50f)
+                        .scaleY(0.50f)
+                        .setDuration(180)
+                        .setInterpolator(DecelerateInterpolator(1.4f))
                         .start()
-                    if (recRingPulseAnim == null) {
-                        recRingPulseAnim = ObjectAnimator.ofFloat(binding.recordRing, "alpha", 1f, 0.45f).apply {
-                            duration = 700
-                            repeatMode = ValueAnimator.REVERSE
-                            repeatCount = ValueAnimator.INFINITE
-                            start()
-                        }
-                    }
                 }
                 binding.recordingBanner.visibility = View.VISIBLE
-                binding.recordInner.setBackgroundResource(R.drawable.btn_record_stop_inner)
                 binding.btnPauseResume.setImageResource(R.drawable.ic_pause)
 
                 // Format duration 00:00:00
@@ -660,8 +650,8 @@ class MainActivity : AppCompatActivity() {
 
                 // Blink red dot
                 if (binding.recDot.animation == null) {
-                    val blink = AlphaAnimation(1f, 0.2f).apply {
-                        duration = 500
+                    val blink = AlphaAnimation(1f, 0.25f).apply {
+                        duration = 550
                         repeatMode = Animation.REVERSE
                         repeatCount = Animation.INFINITE
                     }
@@ -671,18 +661,19 @@ class MainActivity : AppCompatActivity() {
             RecordingState.PAUSED -> {
                 binding.btnPauseResume.setImageResource(R.drawable.ic_play)
                 binding.recDot.clearAnimation()
-                recRingPulseAnim?.cancel()
-                recRingPulseAnim = null
-                binding.recordRing.alpha = 1f
             }
             RecordingState.FINALIZING, RecordingState.IDLE -> {
                 binding.recordingBanner.visibility = View.GONE
                 binding.recDot.clearAnimation()
-                recRingPulseAnim?.cancel()
-                recRingPulseAnim = null
-                binding.recordRing.alpha = 1f
-                binding.btnRecord.animate().scaleX(1f).scaleY(1f).setDuration(180).start()
-                binding.recordInner.setBackgroundResource(R.drawable.btn_record_inner)
+                if (previousState == RecordingState.RECORDING || previousState == RecordingState.PAUSED || previousState == RecordingState.FINALIZING) {
+                    binding.recordInner.setBackgroundResource(R.drawable.btn_record_inner)
+                    binding.recordInner.animate()
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setDuration(200)
+                        .setInterpolator(OvershootInterpolator(1.2f))
+                        .start()
+                }
                 // Resume audio level monitoring now that recording is finished
                 audioLevelMonitor?.start()
             }
@@ -1042,6 +1033,8 @@ class MainActivity : AppCompatActivity() {
     private fun updateActiveLensBadge(lensFacing: Int) {
         val isFront = lensFacing == CameraSelector.LENS_FACING_FRONT
         binding.tvActiveLensBadge.text = if (isFront) "FRONT" else "REAR"
+        binding.tvPipLensLabel.text = if (isFront) "REAR" else "FRONT"
+        binding.tvSplitHint.text = if (isFront) "REAR CAM • TAP TO SWITCH" else "FRONT CAM • TAP TO SWITCH"
         val tintColor = if (isFront) Color.parseColor("#64D2FF") else Color.parseColor("#30D158")
         binding.tvActiveLensBadge.compoundDrawableTintList = ColorStateList.valueOf(tintColor)
         binding.tvActiveLensBadge.scaleX = 0.88f
@@ -1103,7 +1096,6 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        recRingPulseAnim?.cancel()
         dualCameraController.stopDualStreaming()
         audioLevelMonitor?.stop()
         toneGen?.release()

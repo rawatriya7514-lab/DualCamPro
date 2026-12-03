@@ -49,17 +49,19 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/guidelineCenterH">
 
-        <!-- Live Camera2 Secondary Video Stream -->
-        <TextureView
-            android:id="@+id/secondarySplitTexture"
+        <!-- Live CameraX Secondary Video Stream -->
+        <androidx.camera.view.PreviewView
+            android:id="@+id/secondarySplitPreview"
             android:layout_width="match_parent"
-            android:layout_height="match_parent" />
+            android:layout_height="match_parent"
+            app:implementationMode="compatible"
+            app:scaleType="fitCenter" />
 
         <ImageView
             android:id="@+id/ivSplitSnapshot"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:scaleType="centerCrop"
+            android:scaleType="fitCenter"
             android:visibility="gone" />
 
         <!-- Interactive Secondary Camera Hint Overlay (shown when single-stream HAL active) -->
@@ -137,17 +139,19 @@
             app:cardCornerRadius="12dp"
             app:cardElevation="0dp">
 
-            <!-- Live Camera2 PiP Video Stream -->
-            <TextureView
-                android:id="@+id/pipTexture"
+            <!-- Live CameraX PiP Video Stream -->
+            <androidx.camera.view.PreviewView
+                android:id="@+id/pipPreview"
                 android:layout_width="match_parent"
-                android:layout_height="match_parent" />
+                android:layout_height="match_parent"
+                app:implementationMode="compatible"
+                app:scaleType="fitCenter" />
 
             <ImageView
                 android:id="@+id/ivPipSnapshot"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:scaleType="centerCrop"
+                android:scaleType="fitCenter"
                 android:visibility="gone" />
 
             <!-- PiP Swap Icon Hint Badge -->
@@ -163,17 +167,18 @@
                 android:paddingVertical="3dp">
 
                 <ImageView
-                    android:layout_width="14dp"
-                    android:layout_height="14dp"
+                    android:layout_width="13dp"
+                    android:layout_height="13dp"
                     android:src="@drawable/ic_flip_cam"
                     app:tint="@color/accent_gold" />
 
                 <TextView
+                    android:id="@+id/tvPipLensLabel"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="3dp"
                     android:fontFamily="sans-serif-medium"
-                    android:text="SWAP"
+                    android:text="FRONT"
                     android:textColor="@color/accent_gold"
                     android:textSize="9sp" />
             </LinearLayout>
@@ -718,11 +723,11 @@
                     android:layout_height="match_parent"
                     android:background="@drawable/btn_record_outer" />
 
-                <!-- Inner Red Circle -->
+                <!-- Inner Red Circle / Morphing Stop Square -->
                 <View
                     android:id="@+id/recordInner"
-                    android:layout_width="60dp"
-                    android:layout_height="60dp"
+                    android:layout_width="58dp"
+                    android:layout_height="58dp"
                     android:layout_gravity="center"
                     android:background="@drawable/btn_record_inner" />
             </FrameLayout>

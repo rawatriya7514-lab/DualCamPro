@@ -1,6 +1,9 @@
 package com.antigravity.dualcam.ui
 
 import android.Manifest
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
+import android.app.ActivityOptions
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -10,12 +13,16 @@ import android.media.AudioManager
 import android.media.ToneGenerator
 import android.os.Build
 import android.os.Bundle
+import android.transition.AutoTransition
+import android.transition.TransitionManager
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.animation.AlphaAnimation
 import android.view.animation.Animation
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.ImageView
 import android.widget.SeekBar
 import android.widget.TextView
@@ -62,6 +69,7 @@ class MainActivity : AppCompatActivity() {
     private var currentCameraState = CameraState()
     private var currentRecordingState = RecordingState.IDLE
     private var isCameraSwitchInProgress = false
+    private var recRingPulseAnim: ObjectAnimator? = null
     private var countdownJob: Job? = null
     private var toneGen: ToneGenerator? = null
 
@@ -181,6 +189,7 @@ class MainActivity : AppCompatActivity() {
         // 4. Initialize CameraX for primary camera
         singleCameraController.initialize {
             runOnUiThread {
+                updateActiveLensBadge(singleCameraController.currentLensFacing)
                 updateStorageInfo()
                 updateLastVideoThumbnail()
             }
@@ -228,33 +237,36 @@ class MainActivity : AppCompatActivity() {
             cycleNextLayoutMode()
         }
 
-        // Pro Controls Pill (Tier 1 Dock) -> Hide bottomDeck to avoid overlap!
+        // Pro Controls Pill (Tier 1 Dock) -> Animated drawer open/close
         binding.btnPro.setOnClickListener {
-            binding.bottomDeck.visibility = View.GONE
-            binding.proDrawer.root.visibility = View.VISIBLE
+            animateTap(it)
+            openProDrawer()
         }
         binding.proDrawer.btnCloseProDrawer.setOnClickListener {
-            binding.proDrawer.root.visibility = View.GONE
-            binding.bottomDeck.visibility = View.VISIBLE
+            animateTap(it)
+            closeProDrawer()
         }
 
         // Quick Resolution Selector
         binding.btnResolution.setOnClickListener {
+            animateTap(it)
             cycleResolution()
         }
 
         // Quick FPS Selector
         binding.btnFps.setOnClickListener {
+            animateTap(it)
             cycleFps()
         }
 
         // Torch Toggle
         binding.btnTorch.setOnClickListener {
+            animateTap(it)
             currentCameraState.isTorchOn = !currentCameraState.isTorchOn
             singleCameraController.toggleTorch(currentCameraState.isTorchOn)
             if (currentCameraState.isTorchOn) {
                 binding.btnTorch.setImageResource(R.drawable.ic_torch_on)
-                binding.btnTorch.imageTintList = ColorStateList.valueOf(Color.parseColor("#FF9F0A"))
+                binding.btnTorch.imageTintList = ColorStateList.valueOf(Color.parseColor("#FFB340"))
             } else {
                 binding.btnTorch.setImageResource(R.drawable.ic_torch_off)
                 binding.btnTorch.imageTintList = ColorStateList.valueOf(Color.WHITE)
@@ -263,26 +275,29 @@ class MainActivity : AppCompatActivity() {
 
         // Microphone Toggle
         binding.btnMic.setOnClickListener {
+            animateTap(it)
             currentCameraState.isMicEnabled = !currentCameraState.isMicEnabled
             singleCameraController.isMicEnabled = currentCameraState.isMicEnabled
             if (currentCameraState.isMicEnabled) {
                 binding.btnMic.setImageResource(R.drawable.ic_mic_on)
-                binding.btnMic.imageTintList = ColorStateList.valueOf(Color.WHITE)
+                binding.btnMic.imageTintList = ColorStateList.valueOf(Color.parseColor("#30D158"))
                 Toast.makeText(this, "Microphone: ON", Toast.LENGTH_SHORT).show()
             } else {
                 binding.btnMic.setImageResource(R.drawable.ic_mic_off)
-                binding.btnMic.imageTintList = ColorStateList.valueOf(Color.parseColor("#FF3B30"))
+                binding.btnMic.imageTintList = ColorStateList.valueOf(Color.parseColor("#FF453A"))
                 Toast.makeText(this, "Microphone: MUTED", Toast.LENGTH_SHORT).show()
             }
         }
 
         // Grid Lines Toggle
         binding.btnGrid.setOnClickListener {
+            animateTap(it)
             cycleGridStyle()
         }
 
         // Timer Toggle
         binding.btnTimer.setOnClickListener {
+            animateTap(it)
             cycleTimer()
         }
 
@@ -297,9 +312,11 @@ class MainActivity : AppCompatActivity() {
             showHardwareAuditDialog()
         }
 
-        // Gallery Button
+        // Gallery Button with smooth transition
         binding.btnGallery.setOnClickListener {
-            startActivity(Intent(this, GalleryActivity::class.java))
+            animateTap(it)
+            val opts = ActivityOptions.makeCustomAnimation(this, R.anim.screen_enter, R.anim.screen_exit)
+            startActivity(Intent(this, GalleryActivity::class.java), opts.toBundle())
         }
 
         // Pause / Resume inside recording banner
@@ -344,7 +361,8 @@ class MainActivity : AppCompatActivity() {
 
         binding.ivFlipIcon.animate()
             .rotationBy(180f)
-            .setDuration(350)
+            .setDuration(360)
+            .setInterpolator(OvershootInterpolator(1.4f))
             .start()
 
         val distance = 6000f * resources.displayMetrics.density
@@ -365,6 +383,7 @@ class MainActivity : AppCompatActivity() {
                 singleCameraController.switchCamera {
                     runOnUiThread {
                         currentCameraState.lensFacing = singleCameraController.currentLensFacing
+                        updateActiveLensBadge(singleCameraController.currentLensFacing)
                         binding.ivSwitchTransition.rotationY = -90f
                         binding.ivSwitchTransition.animate()
                             .rotationY(0f)
@@ -427,25 +446,30 @@ class MainActivity : AppCompatActivity() {
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
         })
 
-        // ISO Slider
+        // ISO Slider (Hardware Camera2 SENSOR_SENSITIVITY)
         drawer.seekIso.max = 3200
-        drawer.seekIso.progress = 100
+        drawer.seekIso.progress = 0
         drawer.seekIso.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (fromUser) {
-                    drawer.tvIsoValue.text = if (progress <= 50) "AUTO" else "$progress"
+                    val isoVal = if (progress <= 50) 0 else progress
+                    currentCameraState.manualIso = isoVal
+                    singleCameraController.setIso(isoVal)
+                    drawer.tvIsoValue.text = if (isoVal == 0) "AUTO" else "$isoVal"
                 }
             }
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
         })
 
-        // Manual Focus Slider
+        // Manual Focus Slider (Hardware Camera2 LENS_FOCUS_DISTANCE)
         drawer.seekFocus.max = 100
         drawer.seekFocus.progress = 0
         drawer.seekFocus.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (fromUser) {
+                    currentCameraState.manualFocusPercent = progress.toFloat()
+                    singleCameraController.setManualFocus(progress)
                     drawer.tvFocusValue.text = if (progress == 0) "AF" else "${progress}%"
                 }
             }
@@ -453,31 +477,55 @@ class MainActivity : AppCompatActivity() {
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
         })
 
-        // White Balance Buttons
-        val wbButtons = listOf(drawer.btnWbAuto, drawer.btnWbDaylight, drawer.btnWbCloudy, drawer.btnWbIncandescent, drawer.btnWbFluorescent)
-        for (btn in wbButtons) {
+        // White Balance Buttons (Hardware Camera2 CONTROL_AWB_MODE)
+        val wbPairs = listOf(
+            drawer.btnWbAuto to CameraState.WhiteBalanceMode.AUTO,
+            drawer.btnWbDaylight to CameraState.WhiteBalanceMode.DAYLIGHT,
+            drawer.btnWbCloudy to CameraState.WhiteBalanceMode.CLOUDY,
+            drawer.btnWbIncandescent to CameraState.WhiteBalanceMode.INCANDESCENT,
+            drawer.btnWbFluorescent to CameraState.WhiteBalanceMode.FLUORESCENT
+        )
+        for ((btn, mode) in wbPairs) {
             btn.setOnClickListener {
-                for (b in wbButtons) {
+                animateTap(btn)
+                for ((b, _) in wbPairs) {
                     b.setBackgroundResource(R.drawable.bg_glass_pill)
-                    b.setTextColor(Color.WHITE)
+                    b.setTextColor(Color.parseColor("#B4BBCB"))
                 }
                 btn.setBackgroundResource(R.drawable.bg_glass_pill_active)
-                btn.setTextColor(Color.BLACK)
-                Toast.makeText(this, "White Balance: ${btn.text}", Toast.LENGTH_SHORT).show()
+                btn.setTextColor(Color.WHITE)
+                currentCameraState.whiteBalanceMode = mode
+                singleCameraController.setWhiteBalance(mode)
             }
         }
 
-        // AE/AF Lock
+        // EIS Stabilization Toggle (Hardware Camera2 CONTROL_VIDEO_STABILIZATION_MODE)
+        drawer.btnToggleStabilization.setOnClickListener {
+            animateTap(it)
+            currentCameraState.isStabilizationOn = !currentCameraState.isStabilizationOn
+            singleCameraController.setStabilization(currentCameraState.isStabilizationOn)
+            if (currentCameraState.isStabilizationOn) {
+                drawer.btnToggleStabilization.text = "EIS: ON"
+                drawer.btnToggleStabilization.setTextColor(Color.parseColor("#30D158"))
+            } else {
+                drawer.btnToggleStabilization.text = "EIS: OFF"
+                drawer.btnToggleStabilization.setTextColor(Color.parseColor("#B4BBCB"))
+            }
+        }
+
+        // AE/AF Lock (Hardware Camera2 CONTROL_AE_LOCK)
         drawer.btnLockExposureFocus.setOnClickListener {
+            animateTap(it)
             currentCameraState.isAeAfLocked = !currentCameraState.isAeAfLocked
+            singleCameraController.setAeAfLocked(currentCameraState.isAeAfLocked)
             if (currentCameraState.isAeAfLocked) {
                 binding.tvLockAeAf.visibility = View.VISIBLE
                 drawer.btnLockExposureFocus.text = "AE/AF: LOCKED"
-                drawer.btnLockExposureFocus.setTextColor(Color.parseColor("#FF9F0A"))
+                drawer.btnLockExposureFocus.setTextColor(Color.parseColor("#FFB340"))
             } else {
                 binding.tvLockAeAf.visibility = View.GONE
                 drawer.btnLockExposureFocus.text = "LOCK AE/AF"
-                drawer.btnLockExposureFocus.setTextColor(Color.parseColor("#A0A6B5"))
+                drawer.btnLockExposureFocus.setTextColor(Color.parseColor("#B4BBCB"))
             }
         }
     }
@@ -555,6 +603,15 @@ class MainActivity : AppCompatActivity() {
         countdownJob = lifecycleScope.launch {
             for (i in seconds downTo 1) {
                 binding.tvCountdown.text = "$i"
+                binding.tvCountdown.scaleX = 1.45f
+                binding.tvCountdown.scaleY = 1.45f
+                binding.tvCountdown.alpha = 1f
+                binding.tvCountdown.animate()
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(420)
+                    .setInterpolator(OvershootInterpolator(1.2f))
+                    .start()
                 try { toneGen?.startTone(ToneGenerator.TONE_PROP_BEEP, 150) } catch (_: Exception) {}
                 delay(1000)
             }
@@ -565,9 +622,26 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun onRecordingStateUpdated(state: RecordingState, durationMs: Long) {
+        val previousState = currentRecordingState
         currentRecordingState = state
         when (state) {
             RecordingState.RECORDING -> {
+                if (previousState != RecordingState.RECORDING) {
+                    binding.btnRecord.animate()
+                        .scaleX(1.06f)
+                        .scaleY(1.06f)
+                        .setDuration(220)
+                        .setInterpolator(OvershootInterpolator(1.5f))
+                        .start()
+                    if (recRingPulseAnim == null) {
+                        recRingPulseAnim = ObjectAnimator.ofFloat(binding.recordRing, "alpha", 1f, 0.45f).apply {
+                            duration = 700
+                            repeatMode = ValueAnimator.REVERSE
+                            repeatCount = ValueAnimator.INFINITE
+                            start()
+                        }
+                    }
+                }
                 binding.recordingBanner.visibility = View.VISIBLE
                 binding.recordInner.setBackgroundResource(R.drawable.btn_record_stop_inner)
                 binding.btnPauseResume.setImageResource(R.drawable.ic_pause)
@@ -596,10 +670,17 @@ class MainActivity : AppCompatActivity() {
             RecordingState.PAUSED -> {
                 binding.btnPauseResume.setImageResource(R.drawable.ic_play)
                 binding.recDot.clearAnimation()
+                recRingPulseAnim?.cancel()
+                recRingPulseAnim = null
+                binding.recordRing.alpha = 1f
             }
             RecordingState.FINALIZING, RecordingState.IDLE -> {
                 binding.recordingBanner.visibility = View.GONE
                 binding.recDot.clearAnimation()
+                recRingPulseAnim?.cancel()
+                recRingPulseAnim = null
+                binding.recordRing.alpha = 1f
+                binding.btnRecord.animate().scaleX(1f).scaleY(1f).setDuration(180).start()
                 binding.recordInner.setBackgroundResource(R.drawable.btn_record_inner)
                 // Resume audio level monitoring now that recording is finished
                 audioLevelMonitor?.start()
@@ -721,11 +802,14 @@ class MainActivity : AppCompatActivity() {
 
         // Configure single camera controller settings
         singleCameraController.activeResolution = template.resolution
+        singleCameraController.setTargetFps(template.targetFps)
+        singleCameraController.setStabilization(template.isStabilizationEnabled)
         singleCameraController.isMicEnabled = template.isMicEnabled
 
         // Cleanly switch layout mode without interrupting active recording
         dualCameraController.setLayoutMode(template.layoutMode) { mode ->
             updateLayoutVisibility(mode)
+            updateActiveLensBadge(singleCameraController.currentLensFacing)
         }
 
         Toast.makeText(this, "Applied: ${template.title}", Toast.LENGTH_SHORT).show()
@@ -855,6 +939,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateLayoutVisibility(mode: LayoutMode) {
+        val transition = AutoTransition().apply { duration = 220L }
+        TransitionManager.beginDelayedTransition(binding.rootContainer, transition)
         applyLayoutModeConstraints(mode)
 
         if (dualCameraController.isHardwareDualStreamingActive) {
@@ -893,6 +979,7 @@ class MainActivity : AppCompatActivity() {
         val currentIdx = supported.indexOf(currentCameraState.fps)
         val next = supported[(currentIdx + 1) % supported.size]
         currentCameraState.fps = next
+        singleCameraController.setTargetFps(next)
         binding.btnFps.text = "$next FPS"
         Toast.makeText(this, "Framerate: $next FPS", Toast.LENGTH_SHORT).show()
     }
@@ -906,6 +993,9 @@ class MainActivity : AppCompatActivity() {
             GridStyle.SQUARE -> GridStyle.OFF
         }
         binding.gridOverlay.gridStyle = next
+        binding.btnGrid.imageTintList = ColorStateList.valueOf(
+            if (next == GridStyle.OFF) Color.WHITE else Color.parseColor("#64D2FF")
+        )
         val name = when (next) {
             GridStyle.OFF -> "Grid: OFF"
             GridStyle.RULE_OF_THIRDS -> "Grid: 3x3 (Rule of Thirds)"
@@ -924,24 +1014,91 @@ class MainActivity : AppCompatActivity() {
             else -> 0
         }
         currentCameraState.timerSeconds = next
+        binding.btnTimer.imageTintList = ColorStateList.valueOf(
+            if (next == 0) Color.WHITE else Color.parseColor("#FFB340")
+        )
         val label = if (next == 0) "Timer: OFF" else "Timer: ${next}s delay"
         Toast.makeText(this, label, Toast.LENGTH_SHORT).show()
     }
 
     private fun applyZoom(ratio: Float, selectedBtn: View) {
+        animateTap(selectedBtn)
         currentZoomRatio = ratio
         singleCameraController.setZoom(ratio)
         val buttons = listOf(binding.btnZoomWide, binding.btnZoom1x, binding.btnZoom2x, binding.btnZoom5x)
         for (b in buttons) {
             b.setBackgroundResource(android.R.color.transparent)
-            (b as? TextView)?.setTextColor(Color.parseColor("#A0A6B5"))
+            (b as? TextView)?.setTextColor(Color.parseColor("#B4BBCB"))
         }
         selectedBtn.setBackgroundResource(R.drawable.bg_glass_pill_active)
-        (selectedBtn as? TextView)?.setTextColor(Color.BLACK)
+        (selectedBtn as? TextView)?.setTextColor(Color.WHITE)
+    }
+
+    private fun updateActiveLensBadge(lensFacing: Int) {
+        val isFront = lensFacing == CameraSelector.LENS_FACING_FRONT
+        binding.tvActiveLensBadge.text = if (isFront) "FRONT" else "REAR"
+        val tintColor = if (isFront) Color.parseColor("#64D2FF") else Color.parseColor("#30D158")
+        binding.tvActiveLensBadge.compoundDrawableTintList = ColorStateList.valueOf(tintColor)
+        binding.tvActiveLensBadge.scaleX = 0.88f
+        binding.tvActiveLensBadge.scaleY = 0.88f
+        binding.tvActiveLensBadge.animate()
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(200)
+            .setInterpolator(OvershootInterpolator(1.3f))
+            .start()
+    }
+
+    private fun openProDrawer() {
+        binding.bottomDeck.visibility = View.GONE
+        val drawerRoot = binding.proDrawer.root
+        drawerRoot.translationY = 260f
+        drawerRoot.alpha = 0f
+        drawerRoot.visibility = View.VISIBLE
+        drawerRoot.animate()
+            .translationY(0f)
+            .alpha(1f)
+            .setDuration(260)
+            .setInterpolator(DecelerateInterpolator(1.6f))
+            .start()
+    }
+
+    private fun closeProDrawer() {
+        val drawerRoot = binding.proDrawer.root
+        drawerRoot.animate()
+            .translationY(240f)
+            .alpha(0f)
+            .setDuration(200)
+            .withEndAction {
+                drawerRoot.visibility = View.GONE
+                drawerRoot.translationY = 0f
+                drawerRoot.alpha = 1f
+                binding.bottomDeck.alpha = 0f
+                binding.bottomDeck.visibility = View.VISIBLE
+                binding.bottomDeck.animate().alpha(1f).setDuration(180).start()
+            }
+            .start()
+    }
+
+    private fun animateTap(view: View) {
+        view.animate()
+            .scaleX(0.90f)
+            .scaleY(0.90f)
+            .setDuration(80)
+            .withEndAction {
+                view.animate()
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(140)
+                    .setInterpolator(OvershootInterpolator(1.4f))
+                    .start()
+            }
+            .start()
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        recRingPulseAnim?.cancel()
         dualCameraController.stopDualStreaming()
         audioLevelMonitor?.stop()
         toneGen?.release()

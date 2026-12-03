@@ -4,12 +4,14 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.os.Bundle
 import android.view.View
+import android.widget.ProgressBar
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.antigravity.dualcam.ads.AdManager
 import com.antigravity.dualcam.databinding.ActivityGalleryBinding
+import com.antigravity.dualcam.editor.VideoJoiner
 import com.antigravity.dualcam.model.VideoItem
 import com.antigravity.dualcam.recorder.MediaStoreHelper
 import kotlinx.coroutines.launch
@@ -30,6 +32,7 @@ class GalleryActivity : AppCompatActivity() {
 
         binding.btnBack.setOnClickListener { finish() }
         binding.swipeRefresh.setOnRefreshListener { loadVideos() }
+        binding.btnMergeSelected.setOnClickListener { mergeSelectedVideos() }
 
         loadVideos()
     }
@@ -64,6 +67,14 @@ class GalleryActivity : AppCompatActivity() {
             },
             onDeleteClick = { video, position ->
                 confirmDelete(video, position)
+            },
+            onSelectionChanged = { count ->
+                if (count >= 2) {
+                    binding.btnMergeSelected.visibility = View.VISIBLE
+                    binding.btnMergeSelected.text = "Merge ($count)"
+                } else {
+                    binding.btnMergeSelected.visibility = View.GONE
+                }
             }
         )
 
@@ -105,5 +116,36 @@ class GalleryActivity : AppCompatActivity() {
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    private fun mergeSelectedVideos() {
+        val selected = adapter.getSelectedVideos()
+        if (selected.size < 2) return
+
+        val progress = ProgressBar(this).apply {
+            isIndeterminate = true
+            setPadding(48, 36, 48, 36)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Merging ${selected.size} Videos")
+            .setMessage("Combining clips into a single seamless video...")
+            .setView(progress)
+            .setCancelable(false)
+            .create()
+        dialog.show()
+
+        lifecycleScope.launch {
+            val outFile = MediaStoreHelper.createOutputVideoFile(this@GalleryActivity)
+            val ok = VideoJoiner.joinVideos(this@GalleryActivity, selected, outFile)
+            dialog.dismiss()
+            if (ok) {
+                MediaStoreHelper.saveVideoToMediaStore(this@GalleryActivity, outFile)
+                adapter.clearSelection()
+                Toast.makeText(this@GalleryActivity, "Merged saved: ${outFile.name}", Toast.LENGTH_LONG).show()
+                loadVideos()
+            } else {
+                Toast.makeText(this@GalleryActivity, "Could not merge selected videos (format mismatch)", Toast.LENGTH_LONG).show()
+            }
+        }
     }
 }

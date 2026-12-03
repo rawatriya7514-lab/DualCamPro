@@ -133,7 +133,7 @@
             android:layout_width="50dp"
             android:layout_height="wrap_content"
             android:gravity="end"
-            android:text="AUTO"
+            android:text="AF"
             android:textColor="@color/text_primary"
             android:textSize="12sp" />
     </LinearLayout>
@@ -240,10 +240,11 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:background="@drawable/bg_glass_pill"
+            android:fontFamily="sans-serif-medium"
             android:gravity="center"
             android:paddingVertical="8dp"
-            android:text="EIS STABILIZATION: ON"
-            android:textColor="@color/accent_blue"
+            android:text="EIS: ON"
+            android:textColor="@color/accent_green"
             android:textSize="11sp" />
 
         <TextView
@@ -253,10 +254,11 @@
             android:layout_marginStart="8dp"
             android:layout_weight="1"
             android:background="@drawable/bg_glass_pill"
+            android:fontFamily="sans-serif-medium"
             android:gravity="center"
             android:paddingVertical="8dp"
             android:text="LOCK AE/AF"
-            android:textColor="@color/accent_gold"
+            android:textColor="@color/text_secondary"
             android:textSize="11sp" />
     </LinearLayout>
 </LinearLayout>

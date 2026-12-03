@@ -1,30 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Backgrounds -->
-    <color name="bg_black">#0A0B0E</color>
-    <color name="surface_dark">#14161D</color>
-    <color name="surface_card">#1E212B</color>
-    <color name="surface_elevated">#282C38</color>
-    <color name="surface_glass">#CC14161D</color>
+    <color name="bg_black">#090B10</color>
+    <color name="surface_dark">#12151E</color>
+    <color name="surface_card">#1A1E2A</color>
+    <color name="surface_elevated">#252A38</color>
+    <color name="surface_glass">#D912151E</color>
 
     <!-- Accents -->
     <color name="accent_red">#FF3B30</color>
     <color name="accent_red_glow">#66FF3B30</color>
     <color name="accent_red_dark">#801412</color>
-    <color name="accent_gold">#FF9F0A</color>
+    <color name="accent_gold">#FFB340</color>
     <color name="accent_blue">#0A84FF</color>
     <color name="accent_green">#30D158</color>
     <color name="accent_cyan">#64D2FF</color>
 
     <!-- Text -->
     <color name="text_primary">#FFFFFF</color>
-    <color name="text_secondary">#A0A6B5</color>
-    <color name="text_tertiary">#646A7A</color>
+    <color name="text_secondary">#B4BBCB</color>
+    <color name="text_tertiary">#7A8296</color>
 
     <!-- Overlays and borders -->
-    <color name="border_subtle">#2A2F3D</color>
+    <color name="border_subtle">#333A4D</color>
+    <color name="border_glass">#38FFFFFF</color>
     <color name="border_highlight">#0A84FF</color>
-    <color name="pip_border">#0A84FF</color>
-    <color name="reticle_color">#FF9F0A</color>
-    <color name="grid_line">#55FFFFFF</color>
-    <color name="overlay_scrim">#88000000</color>
+    <color name="pip_border">#64D2FF</color>
+    <color name="reticle_color">#FFB340</color>
+    <color name="grid_line">#66FFFFFF</color>
+    <color name="overlay_scrim">#99000000</color>
 </resources>

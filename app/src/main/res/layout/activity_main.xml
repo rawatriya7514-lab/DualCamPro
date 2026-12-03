@@ -234,8 +234,12 @@
                 android:layout_height="wrap_content"
                 android:background="@drawable/bg_glass_pill"
                 android:clickable="true"
+                android:drawableStart="@drawable/ic_hd"
+                android:drawablePadding="5dp"
+                android:drawableTint="@color/accent_cyan"
                 android:focusable="true"
                 android:fontFamily="sans-serif-medium"
+                android:gravity="center_vertical"
                 android:paddingHorizontal="10dp"
                 android:paddingVertical="5dp"
                 android:text="1080P"
@@ -249,8 +253,12 @@
                 android:layout_marginStart="6dp"
                 android:background="@drawable/bg_glass_pill"
                 android:clickable="true"
+                android:drawableStart="@drawable/ic_fps"
+                android:drawablePadding="5dp"
+                android:drawableTint="@color/accent_gold"
                 android:focusable="true"
                 android:fontFamily="sans-serif-medium"
+                android:gravity="center_vertical"
                 android:paddingHorizontal="10dp"
                 android:paddingVertical="5dp"
                 android:text="30 FPS"
@@ -276,7 +284,11 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:background="@drawable/bg_glass_pill"
+                android:drawableStart="@drawable/ic_storage"
+                android:drawablePadding="4dp"
+                android:drawableTint="@color/text_secondary"
                 android:fontFamily="monospace"
+                android:gravity="center_vertical"
                 android:paddingHorizontal="8dp"
                 android:paddingVertical="5dp"
                 android:text="48 GB"
@@ -302,16 +314,42 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Centered Audio dB Meter Visualizer (Cine-Style Header Placement) -->
-    <com.antigravity.dualcam.ui.AudioVisualizerView
-        android:id="@+id/audioVisualizer"
-        android:layout_width="72dp"
-        android:layout_height="18dp"
-        android:layout_marginTop="6dp"
+    <!-- Centered Lens Indicator + Audio dB Meter Visualizer -->
+    <LinearLayout
+        android:id="@+id/statusSubBar"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
         android:elevation="6dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/topBar" />
+        app:layout_constraintTop_toBottomOf="@id/topBar">
+
+        <TextView
+            android:id="@+id/tvActiveLensBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_glass_pill"
+            android:drawableStart="@drawable/ic_lens"
+            android:drawablePadding="5dp"
+            android:drawableTint="@color/accent_green"
+            android:fontFamily="sans-serif-medium"
+            android:gravity="center_vertical"
+            android:letterSpacing="0.06"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="3dp"
+            android:text="REAR"
+            android:textColor="@color/text_primary"
+            android:textSize="10sp" />
+
+        <com.antigravity.dualcam.ui.AudioVisualizerView
+            android:id="@+id/audioVisualizer"
+            android:layout_width="72dp"
+            android:layout_height="18dp"
+            android:layout_marginStart="8dp" />
+    </LinearLayout>
 
     <!-- Side Quick Tools Bar (Right Edge - Flash, Mic, Grid, Timer) -->
     <LinearLayout
@@ -329,47 +367,47 @@
         <!-- Flash / Torch -->
         <ImageView
             android:id="@+id/btnTorch"
-            android:layout_width="38dp"
-            android:layout_height="38dp"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
             android:background="@drawable/bg_glass_pill"
             android:contentDescription="@string/flash_torch"
-            android:padding="8dp"
+            android:padding="9dp"
             android:src="@drawable/ic_torch_off"
             app:tint="@color/text_primary" />
 
         <!-- Microphone -->
         <ImageView
             android:id="@+id/btnMic"
-            android:layout_width="38dp"
-            android:layout_height="38dp"
-            android:layout_marginTop="8dp"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:layout_marginTop="10dp"
             android:background="@drawable/bg_glass_pill"
             android:contentDescription="@string/audio"
-            android:padding="8dp"
+            android:padding="9dp"
             android:src="@drawable/ic_mic_on"
-            app:tint="@color/text_primary" />
+            app:tint="@color/accent_green" />
 
         <!-- Grid -->
         <ImageView
             android:id="@+id/btnGrid"
-            android:layout_width="38dp"
-            android:layout_height="38dp"
-            android:layout_marginTop="8dp"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:layout_marginTop="10dp"
             android:background="@drawable/bg_glass_pill"
             android:contentDescription="@string/grid"
-            android:padding="8dp"
+            android:padding="9dp"
             android:src="@drawable/ic_grid"
             app:tint="@color/text_primary" />
 
         <!-- Timer -->
         <ImageView
             android:id="@+id/btnTimer"
-            android:layout_width="38dp"
-            android:layout_height="38dp"
-            android:layout_marginTop="8dp"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:layout_marginTop="10dp"
             android:background="@drawable/bg_glass_pill"
             android:contentDescription="@string/timer"
-            android:padding="8dp"
+            android:padding="9dp"
             android:src="@drawable/ic_timer"
             app:tint="@color/text_primary" />
     </LinearLayout>
@@ -442,9 +480,10 @@
         android:id="@+id/tvLockAeAf"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
+        android:layout_marginTop="6dp"
         android:background="@drawable/bg_glass_pill"
         android:elevation="8dp"
+        android:fontFamily="sans-serif-medium"
         android:paddingHorizontal="10dp"
         android:paddingVertical="4dp"
         android:text="AE/AF LOCKED"
@@ -453,7 +492,7 @@
         android:visibility="gone"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/topBar" />
+        app:layout_constraintTop_toBottomOf="@id/statusSubBar" />
 
     <!-- Two-Tier Bottom Controls Deck (ZERO OVERLAP GUARANTEED) -->
     <LinearLayout
@@ -598,7 +637,7 @@
                 android:focusable="true"
                 android:gravity="center"
                 android:text="1x"
-                android:textColor="@color/bg_black"
+                android:textColor="@color/text_primary"
                 android:textSize="12sp"
                 android:textStyle="bold" />
 

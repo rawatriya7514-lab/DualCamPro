@@ -1,10 +1,17 @@
 package com.antigravity.dualcam.camera
 
 import android.content.Context
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CaptureRequest
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.util.Range
 import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2CameraControl
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.CaptureRequestOptions
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraControl
 import androidx.camera.core.CameraInfo
@@ -52,6 +59,18 @@ class SingleCameraController(
         private set
 
     var activeResolution: VideoResolution = VideoResolution.FHD_1080P
+    var activeFps: Int = 30
+        private set
+    var activeIso: Int = 0 // 0 = Auto
+        private set
+    var manualFocusPercent: Int = 0 // 0 = Continuous Video AF
+        private set
+    var whiteBalanceMode: CameraState.WhiteBalanceMode = CameraState.WhiteBalanceMode.AUTO
+        private set
+    var isAeAfLocked: Boolean = false
+        private set
+    var isStabilizationEnabled: Boolean = true
+        private set
     var isMicEnabled: Boolean = true
     var isTorchEnabled: Boolean = false
 
@@ -140,6 +159,9 @@ class SingleCameraController(
             if (isTorchEnabled && lensFacing == CameraSelector.LENS_FACING_BACK) {
                 camera?.cameraControl?.enableTorch(true)
             }
+
+            // Re-apply Pro Camera2 controls (FPS, WB, Stabilization, ISO, Focus, AE Lock)
+            applyCamera2ProSettings()
 
             Log.i(TAG, "Camera bound to lens $lensFacing (recording=$isRecording, reusedCapture=${captureToBind == videoCapture})")
             onComplete?.invoke()
@@ -337,6 +359,99 @@ class SingleCameraController(
         camera?.cameraControl?.setExposureCompensationIndex(evIndex)
     }
 
+    fun setTargetFps(fps: Int) {
+        activeFps = fps
+        applyCamera2ProSettings()
+    }
+
+    fun setIso(iso: Int) {
+        activeIso = iso
+        applyCamera2ProSettings()
+    }
+
+    fun setManualFocus(percent: Int) {
+        manualFocusPercent = percent.coerceIn(0, 100)
+        applyCamera2ProSettings()
+    }
+
+    fun setWhiteBalance(mode: CameraState.WhiteBalanceMode) {
+        whiteBalanceMode = mode
+        applyCamera2ProSettings()
+    }
+
+    fun setAeAfLocked(locked: Boolean) {
+        isAeAfLocked = locked
+        applyCamera2ProSettings()
+    }
+
+    fun setStabilization(enabled: Boolean) {
+        isStabilizationEnabled = enabled
+        applyCamera2ProSettings()
+    }
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    fun applyCamera2ProSettings() {
+        val cam = camera ?: return
+        try {
+            val c2Control = Camera2CameraControl.from(cam.cameraControl)
+            val c2Info = Camera2CameraInfo.from(cam.cameraInfo)
+            val builder = CaptureRequestOptions.Builder()
+
+            // White Balance
+            val awbMode = mapWhiteBalanceToAwbMode(whiteBalanceMode)
+            builder.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, awbMode)
+
+            // Video Stabilization (EIS)
+            val stabMode = if (isStabilizationEnabled) {
+                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON
+            } else {
+                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+            }
+            builder.setCaptureRequestOption(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, stabMode)
+
+            // Target FPS range (clamp safely to device advertised AE FPS ranges if available)
+            val fpsRanges = c2Info.getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+            val targetRange = selectBestFpsRange(activeFps, fpsRanges?.toList().orEmpty())
+            if (targetRange != null) {
+                builder.setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, targetRange)
+            }
+
+            // AE Lock & Manual ISO
+            builder.setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, isAeAfLocked)
+            val isoRange = c2Info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
+            val expRange = c2Info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
+            if (activeIso > 0 && isoRange != null && expRange != null) {
+                val clampedIso = activeIso.coerceIn(isoRange.lower, isoRange.upper)
+                val targetExpNs = (1_000_000_000L / activeFps.coerceAtLeast(24)).coerceIn(expRange.lower, expRange.upper)
+                builder.setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+                builder.setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, clampedIso)
+                builder.setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, targetExpNs)
+            } else {
+                builder.setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                builder.clearCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY)
+                builder.clearCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME)
+            }
+
+            // Manual Focus vs Continuous Video AF
+            val minFocusDist = c2Info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
+            if (manualFocusPercent > 0 && minFocusDist > 0f) {
+                val focusDist = (manualFocusPercent / 100f) * minFocusDist
+                builder.setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+                builder.setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, focusDist)
+            } else if (isAeAfLocked) {
+                builder.setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
+                builder.clearCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE)
+            } else {
+                builder.setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+                builder.clearCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE)
+            }
+
+            c2Control.setCaptureRequestOptions(builder.build())
+        } catch (t: Throwable) {
+            Log.w(TAG, "Camera2 Pro options skipped: ${t.message}")
+        }
+    }
+
     fun toggleTorch(enable: Boolean) {
         isTorchEnabled = enable
         if (currentLensFacing == CameraSelector.LENS_FACING_BACK) {
@@ -383,6 +498,29 @@ class SingleCameraController(
                 if (QUALITY_LADDER[i] in intersection) return QUALITY_LADDER[i]
             }
             return QUALITY_LADDER.firstOrNull { it in intersection } ?: desired
+        }
+
+        fun mapWhiteBalanceToAwbMode(mode: CameraState.WhiteBalanceMode): Int {
+            return when (mode) {
+                CameraState.WhiteBalanceMode.AUTO -> CaptureRequest.CONTROL_AWB_MODE_AUTO
+                CameraState.WhiteBalanceMode.DAYLIGHT -> CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT
+                CameraState.WhiteBalanceMode.CLOUDY -> CaptureRequest.CONTROL_AWB_MODE_CLOUDY_DAYLIGHT
+                CameraState.WhiteBalanceMode.INCANDESCENT -> CaptureRequest.CONTROL_AWB_MODE_INCANDESCENT
+                CameraState.WhiteBalanceMode.FLUORESCENT -> CaptureRequest.CONTROL_AWB_MODE_FLUORESCENT
+            }
+        }
+
+        fun selectBestFpsPair(desiredFps: Int, availableRanges: List<Pair<Int, Int>>): Pair<Int, Int>? {
+            if (availableRanges.isEmpty()) return null
+            return availableRanges.firstOrNull { it.first == desiredFps && it.second == desiredFps }
+                ?: availableRanges.filter { it.second == desiredFps }.maxByOrNull { it.first }
+                ?: availableRanges.filter { it.second <= desiredFps }.maxByOrNull { it.second }
+                ?: availableRanges.minByOrNull { kotlin.math.abs(it.second - desiredFps) }
+        }
+
+        fun selectBestFpsRange(desiredFps: Int, availableRanges: List<Range<Int>>): Range<Int>? {
+            val pair = selectBestFpsPair(desiredFps, availableRanges.map { it.lower to it.upper }) ?: return null
+            return Range(pair.first, pair.second)
         }
     }
 }

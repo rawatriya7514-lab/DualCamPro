@@ -1,7 +1,9 @@
 package com.antigravity.dualcam
 
+import android.hardware.camera2.CaptureRequest
 import androidx.camera.video.Quality
 import com.antigravity.dualcam.camera.SingleCameraController
+import com.antigravity.dualcam.model.CameraState
 import com.antigravity.dualcam.recorder.SegmentedRecordingMerger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -68,5 +70,22 @@ class LiveSwitchRecordingTest {
             src.delete()
             dest.delete()
         }
+    }
+
+    @Test
+    fun whiteBalanceModesMapToDistinctCamera2AwbConstants() {
+        assertEquals(CaptureRequest.CONTROL_AWB_MODE_AUTO, SingleCameraController.mapWhiteBalanceToAwbMode(CameraState.WhiteBalanceMode.AUTO))
+        assertEquals(CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT, SingleCameraController.mapWhiteBalanceToAwbMode(CameraState.WhiteBalanceMode.DAYLIGHT))
+        assertEquals(CaptureRequest.CONTROL_AWB_MODE_CLOUDY_DAYLIGHT, SingleCameraController.mapWhiteBalanceToAwbMode(CameraState.WhiteBalanceMode.CLOUDY))
+        assertEquals(CaptureRequest.CONTROL_AWB_MODE_INCANDESCENT, SingleCameraController.mapWhiteBalanceToAwbMode(CameraState.WhiteBalanceMode.INCANDESCENT))
+        assertEquals(CaptureRequest.CONTROL_AWB_MODE_FLUORESCENT, SingleCameraController.mapWhiteBalanceToAwbMode(CameraState.WhiteBalanceMode.FLUORESCENT))
+    }
+
+    @Test
+    fun fpsSelectorPrefersFixedTargetRangeAndFallsBackSafely() {
+        val ranges = listOf(15 to 30, 30 to 30, 30 to 60, 60 to 60)
+        assertEquals(30 to 30, SingleCameraController.selectBestFpsPair(30, ranges))
+        assertEquals(60 to 60, SingleCameraController.selectBestFpsPair(60, ranges))
+        assertEquals(15 to 30, SingleCameraController.selectBestFpsPair(24, listOf(15 to 30, 30 to 60)))
     }
 }

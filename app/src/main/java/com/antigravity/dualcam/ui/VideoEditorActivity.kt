@@ -1,11 +1,14 @@
 package com.antigravity.dualcam.ui
 
-import android.app.ProgressDialog
+import android.app.AlertDialog
 import android.content.Intent
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
+import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.SeekBar
+import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
@@ -171,14 +174,28 @@ class VideoEditorActivity : AppCompatActivity() {
     }
 
     private fun exportTrimmedVideo() {
-        val progressDialog = ProgressDialog(this).apply {
-            setTitle("Exporting Trimmed Video")
-            setMessage("Processing video without quality loss...")
-            setProgressStyle(ProgressDialog.STYLE_HORIZONTAL)
-            max = 100
-            setCancelable(false)
-            show()
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(56, 32, 56, 32)
         }
+        val statusText = TextView(this).apply {
+            text = "Processing video without quality loss (0%)..."
+            textSize = 13f
+        }
+        val progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            setPadding(0, 24, 0, 0)
+        }
+        container.addView(statusText)
+        container.addView(progressBar)
+
+        val progressDialog = AlertDialog.Builder(this)
+            .setTitle("Exporting Trimmed Video")
+            .setView(container)
+            .setCancelable(false)
+            .create()
+        progressDialog.show()
 
         lifecycleScope.launch {
             val outputFile = MediaStoreHelper.createOutputVideoFile(this@VideoEditorActivity)
@@ -190,7 +207,10 @@ class VideoEditorActivity : AppCompatActivity() {
                 startMs = trimStartMs,
                 endMs = trimEndMs,
                 onProgress = { p ->
-                    runOnUiThread { progressDialog.progress = p }
+                    runOnUiThread {
+                        progressBar.progress = p
+                        statusText.text = "Processing video without quality loss ($p%)..."
+                    }
                 }
             )
 

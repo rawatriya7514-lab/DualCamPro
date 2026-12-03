@@ -14,7 +14,7 @@
         android:orientation="horizontal"
         android:padding="8dp">
 
-        <!-- Thumbnail with Duration Badge -->
+        <!-- Thumbnail with Duration Badge & Selection Check -->
         <FrameLayout
             android:layout_width="100dp"
             android:layout_height="75dp">
@@ -24,6 +24,18 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:scaleType="centerCrop" />
+
+            <ImageView
+                android:id="@+id/ivSelectedCheck"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:layout_gravity="top|start"
+                android:layout_margin="4dp"
+                android:background="@drawable/bg_glass_pill_active"
+                android:padding="4dp"
+                android:src="@drawable/ic_check"
+                android:visibility="gone"
+                app:tint="@color/text_primary" />
 
             <TextView
                 android:id="@+id/tvDuration"

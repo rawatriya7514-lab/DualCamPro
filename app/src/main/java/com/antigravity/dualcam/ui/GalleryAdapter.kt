@@ -21,11 +21,15 @@ class GalleryAdapter(
     private val onVideoClick: (VideoItem) -> Unit,
     private val onShareClick: (VideoItem) -> Unit,
     private val onTrimClick: (VideoItem) -> Unit,
-    private val onDeleteClick: (VideoItem, Int) -> Unit
+    private val onDeleteClick: (VideoItem, Int) -> Unit,
+    private val onSelectionChanged: (Int) -> Unit = {}
 ) : RecyclerView.Adapter<GalleryAdapter.ViewHolder>() {
+
+    private val selectedIds = linkedSetOf<Long>()
 
     class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
         val ivThumbnail: ImageView = view.findViewById(R.id.ivThumbnail)
+        val ivSelectedCheck: ImageView = view.findViewById(R.id.ivSelectedCheck)
         val tvDuration: TextView = view.findViewById(R.id.tvDuration)
         val tvTitle: TextView = view.findViewById(R.id.tvTitle)
         val tvMeta: TextView = view.findViewById(R.id.tvMeta)
@@ -52,6 +56,10 @@ class GalleryAdapter(
         ).format(java.util.Date(item.dateAddedMs))
         holder.tvDate.text = dateStr
 
+        val isSelected = selectedIds.contains(item.id)
+        holder.ivSelectedCheck.visibility = if (isSelected) View.VISIBLE else View.GONE
+        holder.itemView.alpha = if (selectedIds.isNotEmpty() && !isSelected) 0.72f else 1.0f
+
         // Load thumbnail in background
         holder.ivThumbnail.setImageDrawable(null)
         CoroutineScope(Dispatchers.IO).launch {
@@ -65,18 +73,50 @@ class GalleryAdapter(
             }
         }
 
-        holder.itemView.setOnClickListener { onVideoClick(item) }
+        holder.itemView.setOnClickListener {
+            if (selectedIds.isNotEmpty()) {
+                toggleSelection(item)
+            } else {
+                onVideoClick(item)
+            }
+        }
+        holder.itemView.setOnLongClickListener {
+            toggleSelection(item)
+            true
+        }
         holder.btnShare.setOnClickListener { onShareClick(item) }
         holder.btnTrim.setOnClickListener { onTrimClick(item) }
-        holder.btnDelete.setOnClickListener { onDeleteClick(item, holder.adapterPosition) }
+        holder.btnDelete.setOnClickListener { onDeleteClick(item, holder.bindingAdapterPosition) }
+    }
+
+    private fun toggleSelection(item: VideoItem) {
+        if (selectedIds.contains(item.id)) {
+            selectedIds.remove(item.id)
+        } else {
+            selectedIds.add(item.id)
+        }
+        notifyDataSetChanged()
+        onSelectionChanged(selectedIds.size)
+    }
+
+    fun clearSelection() {
+        selectedIds.clear()
+        notifyDataSetChanged()
+        onSelectionChanged(0)
+    }
+
+    fun getSelectedVideos(): List<VideoItem> {
+        return videos.filter { selectedIds.contains(it.id) }
     }
 
     override fun getItemCount(): Int = videos.size
 
     fun removeAt(position: Int) {
         if (position in 0 until videos.size) {
-            videos.removeAt(position)
+            val removed = videos.removeAt(position)
+            selectedIds.remove(removed.id)
             notifyItemRemoved(position)
+            onSelectionChanged(selectedIds.size)
         }
     }
 }

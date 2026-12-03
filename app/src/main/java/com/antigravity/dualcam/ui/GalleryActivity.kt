@@ -8,6 +8,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
+import com.antigravity.dualcam.ads.AdManager
 import com.antigravity.dualcam.databinding.ActivityGalleryBinding
 import com.antigravity.dualcam.model.VideoItem
 import com.antigravity.dualcam.recorder.MediaStoreHelper
@@ -23,6 +24,8 @@ class GalleryActivity : AppCompatActivity() {
         binding = ActivityGalleryBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        AdManager.attachBanner(this, binding.adBannerContainer)
+        AdManager.showInterstitialIfReady(this)
         setupRecyclerView()
 
         binding.btnBack.setOnClickListener { finish() }

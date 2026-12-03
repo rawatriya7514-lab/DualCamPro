@@ -15,6 +15,9 @@
         tools:ignore="ScopedStorage" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="com.google.android.gms.permission.AD_ID" />
 
     <!-- Camera hardware features -->
     <uses-feature
@@ -68,6 +71,11 @@
             android:configChanges="orientation|screenSize|screenLayout"
             android:exported="false"
             android:screenOrientation="portrait" />
+
+        <!-- Google AdMob App ID (configured in res/values/admob.xml) -->
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="@string/admob_app_id" />
 
     </application>
 

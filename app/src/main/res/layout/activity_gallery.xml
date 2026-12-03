@@ -94,4 +94,11 @@
                 android:textSize="14sp" />
         </LinearLayout>
     </FrameLayout>
+
+    <FrameLayout
+        android:id="@+id/adBannerContainer"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/bg_black"
+        android:gravity="center" />
 </LinearLayout>

@@ -243,8 +243,8 @@
             android:fontFamily="sans-serif-medium"
             android:gravity="center"
             android:paddingVertical="8dp"
-            android:text="EIS: ON"
-            android:textColor="@color/accent_green"
+            android:text="EIS: OFF"
+            android:textColor="@color/text_secondary"
             android:textSize="11sp" />
 
         <TextView

@@ -16,7 +16,7 @@ data class CameraState(
     var evStepIndex: Int = 0,
     var isTorchOn: Boolean = false,
     var isMicEnabled: Boolean = true,
-    var isStabilizationOn: Boolean = true,
+    var isStabilizationOn: Boolean = false,
     var isAeAfLocked: Boolean = false,
     var whiteBalanceMode: WhiteBalanceMode = WhiteBalanceMode.AUTO,
     var manualIso: Int = 0, // 0 = Auto

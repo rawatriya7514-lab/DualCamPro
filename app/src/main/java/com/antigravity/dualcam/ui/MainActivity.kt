@@ -384,6 +384,7 @@ class MainActivity : AppCompatActivity() {
                     runOnUiThread {
                         currentCameraState.lensFacing = singleCameraController.currentLensFacing
                         updateActiveLensBadge(singleCameraController.currentLensFacing)
+                        applyZoom(1.0f, binding.btnZoom1x)
                         binding.ivSwitchTransition.rotationY = -90f
                         binding.ivSwitchTransition.animate()
                             .rotationY(0f)
@@ -804,6 +805,10 @@ class MainActivity : AppCompatActivity() {
         singleCameraController.activeResolution = template.resolution
         singleCameraController.setTargetFps(template.targetFps)
         singleCameraController.setStabilization(template.isStabilizationEnabled)
+        binding.proDrawer.btnToggleStabilization.text = if (template.isStabilizationEnabled) "EIS: ON" else "EIS: OFF"
+        binding.proDrawer.btnToggleStabilization.setTextColor(
+            Color.parseColor(if (template.isStabilizationEnabled) "#30D158" else "#B4BBCB")
+        )
         singleCameraController.isMicEnabled = template.isMicEnabled
 
         // Cleanly switch layout mode without interrupting active recording

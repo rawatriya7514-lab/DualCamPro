@@ -19,6 +19,8 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.Preview
 import androidx.camera.core.SurfaceOrientedMeteringPointFactory
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.ExperimentalPersistentRecording
 import androidx.camera.video.FallbackStrategy
@@ -69,7 +71,9 @@ class SingleCameraController(
         private set
     var isAeAfLocked: Boolean = false
         private set
-    var isStabilizationEnabled: Boolean = true
+    var isStabilizationEnabled: Boolean = false
+        private set
+    var activeZoomRatio: Float = 1.0f
         private set
     var isMicEnabled: Boolean = true
     var isTorchEnabled: Boolean = false
@@ -119,10 +123,16 @@ class SingleCameraController(
                 .requireLensFacing(lensFacing)
                 .build()
 
-            // Preview Use Case
-            val preview = Preview.Builder().build().also {
-                it.setSurfaceProvider(previewView.surfaceProvider)
-            }
+            // Preview Use Case aligned cleanly to 16:9 FOV matching VideoCapture without edge crop
+            val previewResolutionSelector = ResolutionSelector.Builder()
+                .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
+                .build()
+            val preview = Preview.Builder()
+                .setResolutionSelector(previewResolutionSelector)
+                .build()
+                .also {
+                    it.setSurfaceProvider(previewView.surfaceProvider)
+                }
 
             // Keep existing VideoCapture<Recorder> alive while recording so persistent
             // recording never cuts or splits the active MP4 file across front/back flips.
@@ -159,6 +169,9 @@ class SingleCameraController(
             if (isTorchEnabled && lensFacing == CameraSelector.LENS_FACING_BACK) {
                 camera?.cameraControl?.enableTorch(true)
             }
+
+            // Ensure zoom ratio starts/stays clamped cleanly at normal 1.0x FOV unless user zoomed
+            setZoom(activeZoomRatio)
 
             // Re-apply Pro Camera2 controls (FPS, WB, Stabilization, ISO, Focus, AE Lock)
             applyCamera2ProSettings()
@@ -303,6 +316,8 @@ class SingleCameraController(
             onComplete?.invoke()
             return
         }
+        // Reset to true uncropped 1.0x FOV when switching between Front and Back lenses
+        activeZoomRatio = 1.0f
         // Reuse persistent VideoCapture<Recorder> when activeRecording != null so
         // recording continues into the same MP4 file across any number of switches.
         bindCamera(targetLens, forceNewRecorder = false) {
@@ -352,7 +367,12 @@ class SingleCameraController(
     }
 
     fun setZoom(ratio: Float) {
-        camera?.cameraControl?.setZoomRatio(ratio)
+        val zoomState = camera?.cameraInfo?.zoomState?.value
+        val minZ = zoomState?.minZoomRatio ?: 1.0f
+        val maxZ = zoomState?.maxZoomRatio ?: 10.0f
+        val clamped = ratio.coerceIn(minZ, maxZ)
+        activeZoomRatio = clamped
+        camera?.cameraControl?.setZoomRatio(clamped)
     }
 
     fun setExposure(evIndex: Int) {

@@ -42,7 +42,7 @@ class DualCameraController(
 
         if (mode == LayoutMode.SINGLE_REAR) {
             stopDualStreaming()
-            singleCameraController.bindCamera(CameraSelector.LENS_FACING_BACK) {
+            singleCameraController.switchToLens(CameraSelector.LENS_FACING_BACK) {
                 onModeChanged(mode)
             }
             return
@@ -50,7 +50,7 @@ class DualCameraController(
 
         if (mode == LayoutMode.SINGLE_FRONT) {
             stopDualStreaming()
-            singleCameraController.bindCamera(CameraSelector.LENS_FACING_FRONT) {
+            singleCameraController.switchToLens(CameraSelector.LENS_FACING_FRONT) {
                 onModeChanged(mode)
             }
             return
@@ -67,22 +67,37 @@ class DualCameraController(
         // 2. Identify primary and secondary camera IDs
         val isPrimaryFront = mode == LayoutMode.PIP_REAR_ON_FRONT
         val primaryLens = if (isPrimaryFront) CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
-        val secondaryCameraId = if (isPrimaryFront) {
+
+        // Stop existing secondary hardware stream before potentially claiming that lens as primary
+        if (singleCameraController.currentLensFacing != primaryLens) {
+            stopDualStreaming()
+        }
+
+        // 3. Ensure primary camera stream is bound (reuses persistent VideoCapture when recording!)
+        singleCameraController.switchToLens(primaryLens) {
+            syncSecondaryAfterPrimarySwitch(mode, singleCameraController.currentLensFacing)
+        }
+    }
+
+    /**
+     * Re-binds ONLY the secondary Camera2 overlay stream after the primary lens has switched,
+     * never touching SingleCameraController so ongoing video recording is uninterrupted.
+     */
+    fun syncSecondaryAfterPrimarySwitch(mode: LayoutMode, primaryLensFacing: Int) {
+        activeLayoutMode = mode
+        if (!mode.isDual) return
+
+        val secondaryCameraId = if (primaryLensFacing == CameraSelector.LENS_FACING_FRONT) {
             capabilities.backCameraId ?: "0"
         } else {
             capabilities.frontCameraId ?: "1"
         }
-
-        // 3. Bind primary camera stream
-        singleCameraController.bindCamera(primaryLens) {
-            // 4. Start concurrent secondary stream via direct Camera2
-            val targetTexture = if (mode.isPiP) pipTexture else splitTexture
-            try {
-                secondaryCamera2Controller.startSecondaryStream(secondaryCameraId, targetTexture)
-            } catch (e: Exception) {
-                Log.w(TAG, "Secondary camera direct open failed: ${e.message}")
-                fallbackSnapshot()
-            }
+        val targetTexture = if (mode.isPiP) pipTexture else splitTexture
+        try {
+            secondaryCamera2Controller.startSecondaryStream(secondaryCameraId, targetTexture)
+        } catch (e: Exception) {
+            Log.w(TAG, "Secondary camera direct open failed: ${e.message}")
+            fallbackSnapshot()
         }
     }
 

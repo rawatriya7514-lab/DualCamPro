@@ -1,7 +1,10 @@
 package com.antigravity.dualcam.camera
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
+import androidx.annotation.OptIn
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraControl
 import androidx.camera.core.CameraInfo
@@ -10,6 +13,8 @@ import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.Preview
 import androidx.camera.core.SurfaceOrientedMeteringPointFactory
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.video.ExperimentalPersistentRecording
+import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.FileOutputOptions
 import androidx.camera.video.Quality
 import androidx.camera.video.QualitySelector
@@ -52,15 +57,15 @@ class SingleCameraController(
 
     private val segmentFiles = mutableListOf<File>()
     private var currentSegmentFile: File? = null
-    private var isSwitchingCameraDuringRecording = false
-    private var pendingSwitchLensFacing: Int? = null
-    private var pendingSwitchCallback: (() -> Unit)? = null
+    private var isUserStopRequested = false
+    private var isResumingFallbackSegment = false
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var accumulatedDurationMs: Long = 0L
     private var currentSegmentDurationMs: Long = 0L
     private var recordedDurationMs: Long = 0L
 
     val isRecording: Boolean
-        get() = activeRecording != null
+        get() = activeRecording != null || isResumingFallbackSegment || (segmentFiles.isNotEmpty() && !isUserStopRequested)
 
     fun initialize(onInitialized: () -> Unit) {
         val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
@@ -77,8 +82,15 @@ class SingleCameraController(
         }, ContextCompat.getMainExecutor(context))
     }
 
-    fun bindCamera(lensFacing: Int, onComplete: (() -> Unit)? = null) {
-        val provider = cameraProvider ?: return
+    fun bindCamera(
+        lensFacing: Int,
+        forceNewRecorder: Boolean = false,
+        onComplete: (() -> Unit)? = null
+    ) {
+        val provider = cameraProvider ?: run {
+            onComplete?.invoke()
+            return
+        }
         currentLensFacing = lensFacing
 
         try {
@@ -93,42 +105,48 @@ class SingleCameraController(
                 it.setSurfaceProvider(previewView.surfaceProvider)
             }
 
-            // Quality Selection
-            val targetQuality = when (activeResolution) {
-                VideoResolution.UHD_4K -> Quality.UHD
-                VideoResolution.QHD_2K -> Quality.UHD
-                VideoResolution.FHD_1080P -> Quality.FHD
-                VideoResolution.HD_720P -> Quality.HD
+            // Keep existing VideoCapture<Recorder> alive while recording so persistent
+            // recording never cuts or splits the active MP4 file across front/back flips.
+            val captureToBind = if (!forceNewRecorder && isRecording && videoCapture != null) {
+                videoCapture!!
+            } else {
+                val targetQuality = when (activeResolution) {
+                    VideoResolution.UHD_4K, VideoResolution.QHD_2K -> Quality.UHD
+                    VideoResolution.FHD_1080P -> Quality.FHD
+                    VideoResolution.HD_720P -> Quality.HD
+                }
+                val supportedLists = provider.availableCameraInfos.map {
+                    QualitySelector.getSupportedQualities(it)
+                }
+                val commonQuality = selectCommonQuality(targetQuality, supportedLists)
+                val qualitySelector = QualitySelector.from(
+                    commonQuality,
+                    FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)
+                )
+                val recorder = Recorder.Builder()
+                    .setQualitySelector(qualitySelector)
+                    .build()
+                VideoCapture.withOutput(recorder).also { videoCapture = it }
             }
-
-            val qualitySelector = QualitySelector.from(
-                targetQuality,
-                androidx.camera.video.FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)
-            )
-
-            val recorder = Recorder.Builder()
-                .setQualitySelector(qualitySelector)
-                .build()
-
-            videoCapture = VideoCapture.withOutput(recorder)
 
             camera = provider.bindToLifecycle(
                 lifecycleOwner,
                 cameraSelector,
                 preview,
-                videoCapture
+                captureToBind
             )
 
-            // Re-apply torch if needed
+            // Re-apply torch if needed (back lens only)
             if (isTorchEnabled && lensFacing == CameraSelector.LENS_FACING_BACK) {
                 camera?.cameraControl?.enableTorch(true)
             }
 
-            Log.i(TAG, "Camera bound successfully to lens $lensFacing at $activeResolution")
+            Log.i(TAG, "Camera bound to lens $lensFacing (recording=$isRecording, reusedCapture=${captureToBind == videoCapture})")
             onComplete?.invoke()
         } catch (e: Exception) {
             Log.e(TAG, "Error binding camera: ${e.message}", e)
             onError("Camera error: ${e.message}")
+            onComplete?.invoke()
         }
     }
 
@@ -142,18 +160,22 @@ class SingleCameraController(
         accumulatedDurationMs = 0L
         currentSegmentDurationMs = 0L
         recordedDurationMs = 0L
-        isSwitchingCameraDuringRecording = false
+        isUserStopRequested = false
+        isResumingFallbackSegment = false
 
         startSegmentRecording(capture)
     }
 
+    @OptIn(ExperimentalPersistentRecording::class)
     private fun startSegmentRecording(capture: VideoCapture<Recorder>) {
-        val segmentFile = MediaStoreHelper.createOutputVideoFile(context)
+        val segmentFile = MediaStoreHelper.createTempSegmentFile(context)
         currentSegmentFile = segmentFile
         val outputOptions = FileOutputOptions.Builder(segmentFile).build()
 
         try {
-            val pending = capture.output.prepareRecording(context, outputOptions)
+            val pending = capture.output
+                .prepareRecording(context, outputOptions)
+                .asPersistentRecording()
             if (isMicEnabled) {
                 try {
                     pending.withAudioEnabled()
@@ -165,9 +187,8 @@ class SingleCameraController(
             activeRecording = pending.start(ContextCompat.getMainExecutor(context)) { event ->
                 when (event) {
                     is VideoRecordEvent.Start -> {
-                        if (!isSwitchingCameraDuringRecording) {
-                            onRecordingStateChanged(RecordingState.RECORDING, accumulatedDurationMs)
-                        }
+                        isResumingFallbackSegment = false
+                        onRecordingStateChanged(RecordingState.RECORDING, accumulatedDurationMs)
                     }
                     is VideoRecordEvent.Status -> {
                         val segmentDuration = event.recordingStats.recordedDurationNanos / 1_000_000L
@@ -183,40 +204,52 @@ class SingleCameraController(
                         onRecordingStateChanged(RecordingState.RECORDING, recordedDurationMs)
                     }
                     is VideoRecordEvent.Finalize -> {
-                        if (!event.hasError()) {
-                            currentSegmentFile?.let { segmentFiles.add(it) }
-                            accumulatedDurationMs += currentSegmentDurationMs
-                            currentSegmentDurationMs = 0L
-                            Log.i(TAG, "Segment finalized successfully (${currentSegmentFile?.length()} bytes)")
-                        } else {
-                            Log.e(TAG, "Video recording segment error: ${event.error}")
-                            currentSegmentFile?.let { if (it.exists() && it.length() > 0) segmentFiles.add(it) }
-                        }
-
-                        if (isSwitchingCameraDuringRecording && pendingSwitchLensFacing != null) {
-                            val targetLens = pendingSwitchLensFacing!!
-                            pendingSwitchLensFacing = null
-
-                            // Now that previous segment is 100% cleanly finalized on disk:
-                            // Bind the new camera and immediately start the next segment!
-                            bindCamera(targetLens) {
-                                videoCapture?.let { cap ->
-                                    startSegmentRecording(cap)
-                                }
-                                isSwitchingCameraDuringRecording = false
-                                pendingSwitchCallback?.invoke()
-                                pendingSwitchCallback = null
+                        currentSegmentFile?.let { file ->
+                            if (file.exists() && file.length() > 0L) {
+                                segmentFiles.add(file)
                             }
+                        }
+                        if (!event.hasError()) {
+                            Log.i(TAG, "Segment finalized cleanly (${currentSegmentFile?.length()} bytes)")
                         } else {
-                            // User ended recording -> merge segments if needed
-                            isSwitchingCameraDuringRecording = false
+                            Log.w(TAG, "Segment finalized with event error=${event.error} (${event.cause?.message})")
+                        }
+                        accumulatedDurationMs += currentSegmentDurationMs
+                        currentSegmentDurationMs = 0L
+                        currentSegmentFile = null
+                        activeRecording = null
+
+                        if (isUserStopRequested) {
+                            isResumingFallbackSegment = false
                             finalizeRecordingOutput()
+                        } else {
+                            // Device HAL closed stream during switch instead of keeping persistent surface:
+                            // seamlessly continue into next segment without interrupting user recording.
+                            isResumingFallbackSegment = true
+                            mainHandler.postDelayed({
+                                if (isUserStopRequested) {
+                                    isResumingFallbackSegment = false
+                                    finalizeRecordingOutput()
+                                } else {
+                                    bindCamera(currentLensFacing, forceNewRecorder = true) {
+                                        val nextCap = videoCapture
+                                        if (!isUserStopRequested && nextCap != null) {
+                                            startSegmentRecording(nextCap)
+                                        } else {
+                                            isResumingFallbackSegment = false
+                                            finalizeRecordingOutput()
+                                        }
+                                    }
+                                }
+                            }, 120L)
                         }
                     }
                 }
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start recording segment: ${e.message}", e)
+            isResumingFallbackSegment = false
+            activeRecording = null
             onError("Recording failed: ${e.message}")
             onRecordingStateChanged(RecordingState.IDLE, 0L)
         }
@@ -231,10 +264,28 @@ class SingleCameraController(
     }
 
     fun stopRecording() {
+        isUserStopRequested = true
         onRecordingStateChanged(RecordingState.FINALIZING, recordedDurationMs)
-        isSwitchingCameraDuringRecording = false
-        activeRecording?.stop()
-        activeRecording = null
+        val current = activeRecording
+        if (current != null) {
+            current.stop()
+        } else if (!isResumingFallbackSegment && segmentFiles.isNotEmpty()) {
+            finalizeRecordingOutput()
+        } else if (!isResumingFallbackSegment) {
+            onRecordingStateChanged(RecordingState.IDLE, 0L)
+        }
+    }
+
+    fun switchToLens(targetLens: Int, onComplete: (() -> Unit)? = null) {
+        if (currentLensFacing == targetLens) {
+            onComplete?.invoke()
+            return
+        }
+        // Reuse persistent VideoCapture<Recorder> when activeRecording != null so
+        // recording continues into the same MP4 file across any number of switches.
+        bindCamera(targetLens, forceNewRecorder = false) {
+            onComplete?.invoke()
+        }
     }
 
     fun switchCamera(onComplete: (() -> Unit)? = null) {
@@ -243,39 +294,27 @@ class SingleCameraController(
         } else {
             CameraSelector.LENS_FACING_BACK
         }
-
-        if (activeRecording != null) {
-            // SWITCH CAMERA WHILE RECORDING IS ACTIVE:
-            // 1. Mark state that we are switching
-            // 2. Store target lens
-            // 3. Stop current active segment cleanly
-            // 4. In VideoRecordEvent.Finalize callback, add previous segment, bind new lens, and start new segment!
-            isSwitchingCameraDuringRecording = true
-            pendingSwitchLensFacing = newLens
-            pendingSwitchCallback = onComplete
-            activeRecording?.stop()
-        } else {
-            bindCamera(newLens) {
-                onComplete?.invoke()
-            }
-        }
+        switchToLens(newLens, onComplete)
     }
 
     private fun finalizeRecordingOutput() {
+        val segmentsToSave = segmentFiles.toList()
+        segmentFiles.clear()
         CoroutineScope(Dispatchers.IO).launch {
             val finalOutputFile = MediaStoreHelper.createOutputVideoFile(context)
 
-            val success = if (segmentFiles.size > 1) {
-                Log.i(TAG, "Merging ${segmentFiles.size} segments into final video...")
-                SegmentedRecordingMerger.mergeSegments(segmentFiles, finalOutputFile)
-            } else if (segmentFiles.size == 1) {
-                segmentFiles[0].renameTo(finalOutputFile)
-                true
-            } else {
-                false
+            val success = when {
+                segmentsToSave.size > 1 -> {
+                    Log.i(TAG, "Merging ${segmentsToSave.size} segments into ${finalOutputFile.name}...")
+                    SegmentedRecordingMerger.mergeSegments(segmentsToSave, finalOutputFile)
+                }
+                segmentsToSave.size == 1 -> {
+                    SegmentedRecordingMerger.moveOrCopyFile(segmentsToSave[0], finalOutputFile)
+                }
+                else -> false
             }
 
-            if (success) {
+            if (success && finalOutputFile.exists() && finalOutputFile.length() > 0L) {
                 MediaStoreHelper.saveVideoToMediaStore(context, finalOutputFile)
                 ContextCompat.getMainExecutor(context).execute {
                     onRecordingStateChanged(RecordingState.IDLE, 0L)
@@ -323,5 +362,27 @@ class SingleCameraController(
 
     companion object {
         private const val TAG = "SingleCameraController"
+
+        private val QUALITY_LADDER = listOf(Quality.UHD, Quality.FHD, Quality.HD, Quality.SD)
+
+        /**
+         * Selects the best quality supported across ALL available cameras (back + front)
+         * at or below [desired], falling back gracefully if lenses are asymmetric.
+         */
+        fun selectCommonQuality(desired: Quality, cameraSupportedLists: List<List<Quality>>): Quality {
+            val nonEmpty = cameraSupportedLists.filter { it.isNotEmpty() }
+            if (nonEmpty.isEmpty()) return desired
+            var intersection = nonEmpty.first().toSet()
+            for (list in nonEmpty.drop(1)) {
+                val common = intersection.intersect(list.toSet())
+                if (common.isNotEmpty()) intersection = common
+            }
+            if (desired in intersection) return desired
+            val desiredRank = QUALITY_LADDER.indexOf(desired).let { if (it == -1) 1 else it }
+            for (i in desiredRank until QUALITY_LADDER.size) {
+                if (QUALITY_LADDER[i] in intersection) return QUALITY_LADDER[i]
+            }
+            return QUALITY_LADDER.firstOrNull { it in intersection } ?: desired
+        }
     }
 }

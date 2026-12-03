@@ -61,6 +61,7 @@ class MainActivity : AppCompatActivity() {
 
     private var currentCameraState = CameraState()
     private var currentRecordingState = RecordingState.IDLE
+    private var isCameraSwitchInProgress = false
     private var countdownJob: Job? = null
     private var toneGen: ToneGenerator? = null
 
@@ -319,9 +320,12 @@ class MainActivity : AppCompatActivity() {
 
     /**
      * Executes an ultra-smooth, cinematic 3D card flip transition between camera lenses.
-     * Prevents black screens, flickering, and dropped frames during both preview and active recording.
+     * Prevents black screens, flickering, and dropped/cut recordings across unlimited switches.
      */
     private fun performLiveCameraSwitch() {
+        if (isCameraSwitchInProgress) return
+        isCameraSwitchInProgress = true
+
         val snapshot = binding.primaryPreview.bitmap
         if (snapshot != null) {
             binding.ivSwitchTransition.setImageBitmap(snapshot)
@@ -347,33 +351,56 @@ class MainActivity : AppCompatActivity() {
         binding.ivSwitchTransition.cameraDistance = distance
         binding.primaryPreview.cameraDistance = distance
 
+        // Release secondary Camera2 stream BEFORE CameraX opens the opposite lens in dual modes
+        if (currentCameraState.layoutMode.isDual) {
+            dualCameraController.stopDualStreaming()
+        }
+
         binding.ivSwitchTransition.animate()
             .rotationY(90f)
             .scaleX(0.92f)
             .scaleY(0.92f)
-            .setDuration(160)
+            .setDuration(140)
             .withEndAction {
                 singleCameraController.switchCamera {
                     runOnUiThread {
+                        currentCameraState.lensFacing = singleCameraController.currentLensFacing
                         binding.ivSwitchTransition.rotationY = -90f
                         binding.ivSwitchTransition.animate()
                             .rotationY(0f)
                             .scaleX(1f)
                             .scaleY(1f)
                             .alpha(0f)
-                            .setDuration(160)
+                            .setDuration(140)
                             .withEndAction {
                                 binding.ivSwitchTransition.visibility = View.GONE
                                 binding.ivSwitchTransition.alpha = 1f
                                 binding.ivSwitchTransition.rotationY = 0f
+                                isCameraSwitchInProgress = false
                             }
                             .start()
 
-                        // Re-sync secondary stream if in dual mode
+                        // Sync ONLY secondary stream (never rebinding primary CameraX recording!)
                         if (currentCameraState.layoutMode.isDual) {
-                            dualCameraController.setLayoutMode(currentCameraState.layoutMode) { mode ->
-                                updateLayoutVisibility(mode)
+                            val updatedMode = when (currentCameraState.layoutMode) {
+                                LayoutMode.PIP_FRONT_ON_REAR -> LayoutMode.PIP_REAR_ON_FRONT
+                                LayoutMode.PIP_REAR_ON_FRONT -> LayoutMode.PIP_FRONT_ON_REAR
+                                else -> currentCameraState.layoutMode
                             }
+                            currentCameraState.layoutMode = updatedMode
+                            dualCameraController.syncSecondaryAfterPrimarySwitch(
+                                updatedMode,
+                                singleCameraController.currentLensFacing
+                            )
+                            updateLayoutVisibility(updatedMode)
+                        } else {
+                            val singleMode = if (singleCameraController.currentLensFacing == CameraSelector.LENS_FACING_FRONT) {
+                                LayoutMode.SINGLE_FRONT
+                            } else {
+                                LayoutMode.SINGLE_REAR
+                            }
+                            currentCameraState.layoutMode = singleMode
+                            binding.tvActiveDualModeLabel.text = if (singleMode == LayoutMode.SINGLE_FRONT) "FRONT" else "REAR"
                         }
                     }
                 }
@@ -696,23 +723,9 @@ class MainActivity : AppCompatActivity() {
         singleCameraController.activeResolution = template.resolution
         singleCameraController.isMicEnabled = template.isMicEnabled
 
-        // Cleanly switch layout mode without race conditions
-        when (template.layoutMode) {
-            LayoutMode.SINGLE_FRONT -> {
-                dualCameraController.stopDualStreaming()
-                singleCameraController.bindCamera(CameraSelector.LENS_FACING_FRONT)
-                updateLayoutVisibility(template.layoutMode)
-            }
-            LayoutMode.SINGLE_REAR -> {
-                dualCameraController.stopDualStreaming()
-                singleCameraController.bindCamera(CameraSelector.LENS_FACING_BACK)
-                updateLayoutVisibility(template.layoutMode)
-            }
-            else -> {
-                dualCameraController.setLayoutMode(template.layoutMode) { mode ->
-                    updateLayoutVisibility(mode)
-                }
-            }
+        // Cleanly switch layout mode without interrupting active recording
+        dualCameraController.setLayoutMode(template.layoutMode) { mode ->
+            updateLayoutVisibility(mode)
         }
 
         Toast.makeText(this, "Applied: ${template.title}", Toast.LENGTH_SHORT).show()
@@ -861,6 +874,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun cycleResolution() {
+        if (singleCameraController.isRecording) {
+            Toast.makeText(this, "Finish current recording to change resolution", Toast.LENGTH_SHORT).show()
+            return
+        }
         val supported = cameraCapabilities.backSupportedResolutions
         val currentIdx = supported.indexOf(currentCameraState.resolution)
         val next = supported[(currentIdx + 1) % supported.size]

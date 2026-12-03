@@ -17,14 +17,38 @@ import java.nio.ByteBuffer
 object SegmentedRecordingMerger {
     private const val TAG = "SegmentedMerger"
 
+    fun moveOrCopyFile(source: File, dest: File): Boolean {
+        if (!source.exists() || source.length() == 0L) return false
+        if (source.absolutePath == dest.absolutePath) return true
+        if (dest.exists()) dest.delete()
+        if (source.renameTo(dest)) return true
+        return try {
+            source.copyTo(dest, overwrite = true)
+            source.delete()
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "moveOrCopyFile failed: ${e.message}", e)
+            false
+        }
+    }
+
+    /**
+     * Normalizes per-segment presentation timestamps relative to segment start so
+     * sequential MediaMuxer writes stay strictly monotonic across stitched segments.
+     */
+    fun computeNormalizedPtsUs(rawPtsUs: Long, segmentBasePtsUs: Long, offsetUs: Long, lastWrittenPtsUs: Long): Long {
+        val shifted = maxOf(0L, rawPtsUs - segmentBasePtsUs) + offsetUs
+        return if (lastWrittenPtsUs >= 0L && shifted <= lastWrittenPtsUs) lastWrittenPtsUs + 1L else shifted
+    }
+
     suspend fun mergeSegments(
         segmentFiles: List<File>,
         outputFile: File
     ): Boolean = withContext(Dispatchers.IO) {
-        if (segmentFiles.isEmpty()) return@withContext false
-        if (segmentFiles.size == 1) {
-            // Fast rename if only single segment
-            return@withContext segmentFiles[0].renameTo(outputFile)
+        val validSegments = segmentFiles.filter { it.exists() && it.length() > 0L }
+        if (validSegments.isEmpty()) return@withContext false
+        if (validSegments.size == 1) {
+            return@withContext moveOrCopyFile(validSegments[0], outputFile)
         }
 
         var muxer: MediaMuxer? = null
@@ -32,7 +56,7 @@ object SegmentedRecordingMerger {
             muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
 
             // 1. Identify primary video & audio tracks from first segment
-            val firstExtractor = MediaExtractor().apply { setDataSource(segmentFiles[0].absolutePath) }
+            val firstExtractor = MediaExtractor().apply { setDataSource(validSegments[0].absolutePath) }
             var videoTrackIndexInSource = -1
             var audioTrackIndexInSource = -1
             var videoFormat: MediaFormat? = null
@@ -56,6 +80,10 @@ object SegmentedRecordingMerger {
                 return@withContext false
             }
 
+            if (videoFormat.containsKey(MediaFormat.KEY_ROTATION)) {
+                muxer.setOrientationHint(videoFormat.getInteger(MediaFormat.KEY_ROTATION))
+            }
+
             val muxerVideoTrack = muxer.addTrack(videoFormat)
             val muxerAudioTrack = if (audioFormat != null) muxer.addTrack(audioFormat) else -1
 
@@ -66,8 +94,10 @@ object SegmentedRecordingMerger {
 
             var videoPtsOffsetUs = 0L
             var audioPtsOffsetUs = 0L
+            var lastWrittenVideoPts = -1L
+            var lastWrittenAudioPts = -1L
 
-            for (segment in segmentFiles) {
+            for (segment in validSegments) {
                 val extractor = MediaExtractor().apply { setDataSource(segment.absolutePath) }
                 var segVideoIndex = -1
                 var segAudioIndex = -1
@@ -79,22 +109,31 @@ object SegmentedRecordingMerger {
                     if (mime.startsWith("audio/") && segAudioIndex == -1) segAudioIndex = i
                 }
 
-                // Append Video Track
-                var lastVideoPtsInSegment = 0L
+                // Append Video Track with 0-based normalized monotonic timestamps
+                var segVideoBasePts = -1L
+                var maxSegVideoDurationUs = 0L
                 if (segVideoIndex != -1) {
                     extractor.selectTrack(segVideoIndex)
                     while (true) {
                         val sampleSize = extractor.readSampleData(buffer, 0)
                         if (sampleSize < 0) break
 
-                        val samplePts = extractor.sampleTime
-                        val sampleFlags = extractor.sampleFlags
-                        lastVideoPtsInSegment = maxOf(lastVideoPtsInSegment, samplePts)
+                        val rawPts = extractor.sampleTime
+                        if (rawPts < 0) {
+                            extractor.advance()
+                            continue
+                        }
+                        if (segVideoBasePts < 0) segVideoBasePts = rawPts
+                        val relPts = maxOf(0L, rawPts - segVideoBasePts)
+                        maxSegVideoDurationUs = maxOf(maxSegVideoDurationUs, relPts)
+
+                        val writePts = computeNormalizedPtsUs(rawPts, segVideoBasePts, videoPtsOffsetUs, lastWrittenVideoPts)
+                        lastWrittenVideoPts = writePts
 
                         bufferInfo.offset = 0
                         bufferInfo.size = sampleSize
-                        bufferInfo.presentationTimeUs = samplePts + videoPtsOffsetUs
-                        bufferInfo.flags = sampleFlags
+                        bufferInfo.presentationTimeUs = writePts
+                        bufferInfo.flags = extractor.sampleFlags
 
                         muxer.writeSampleData(muxerVideoTrack, buffer, bufferInfo)
                         extractor.advance()
@@ -102,22 +141,31 @@ object SegmentedRecordingMerger {
                     extractor.unselectTrack(segVideoIndex)
                 }
 
-                // Append Audio Track
-                var lastAudioPtsInSegment = 0L
+                // Append Audio Track with 0-based normalized monotonic timestamps
+                var segAudioBasePts = -1L
+                var maxSegAudioDurationUs = 0L
                 if (segAudioIndex != -1 && muxerAudioTrack != -1) {
                     extractor.selectTrack(segAudioIndex)
                     while (true) {
                         val sampleSize = extractor.readSampleData(buffer, 0)
                         if (sampleSize < 0) break
 
-                        val samplePts = extractor.sampleTime
-                        val sampleFlags = extractor.sampleFlags
-                        lastAudioPtsInSegment = maxOf(lastAudioPtsInSegment, samplePts)
+                        val rawPts = extractor.sampleTime
+                        if (rawPts < 0) {
+                            extractor.advance()
+                            continue
+                        }
+                        if (segAudioBasePts < 0) segAudioBasePts = rawPts
+                        val relPts = maxOf(0L, rawPts - segAudioBasePts)
+                        maxSegAudioDurationUs = maxOf(maxSegAudioDurationUs, relPts)
+
+                        val writePts = computeNormalizedPtsUs(rawPts, segAudioBasePts, audioPtsOffsetUs, lastWrittenAudioPts)
+                        lastWrittenAudioPts = writePts
 
                         bufferInfo.offset = 0
                         bufferInfo.size = sampleSize
-                        bufferInfo.presentationTimeUs = samplePts + audioPtsOffsetUs
-                        bufferInfo.flags = sampleFlags
+                        bufferInfo.presentationTimeUs = writePts
+                        bufferInfo.flags = extractor.sampleFlags
 
                         muxer.writeSampleData(muxerAudioTrack, buffer, bufferInfo)
                         extractor.advance()
@@ -127,17 +175,16 @@ object SegmentedRecordingMerger {
 
                 extractor.release()
 
-                // Increment offsets for next segment
-                videoPtsOffsetUs += lastVideoPtsInSegment + 33_333L // ~1 frame buffer (30fps)
-                audioPtsOffsetUs += lastAudioPtsInSegment + 20_000L
+                videoPtsOffsetUs = maxOf(videoPtsOffsetUs + maxSegVideoDurationUs + 33_333L, lastWrittenVideoPts + 33_333L)
+                audioPtsOffsetUs = maxOf(audioPtsOffsetUs + maxSegAudioDurationUs + 20_000L, lastWrittenAudioPts + 20_000L)
             }
 
             muxer.stop()
             muxer.release()
 
             // Delete temporary segments on successful merge
-            segmentFiles.forEach { it.delete() }
-            Log.i(TAG, "Successfully merged ${segmentFiles.size} segments into ${outputFile.name}")
+            validSegments.forEach { it.delete() }
+            Log.i(TAG, "Successfully merged ${validSegments.size} segments into ${outputFile.name}")
             true
         } catch (e: Exception) {
             Log.e(TAG, "Failed to merge video segments: ${e.message}", e)

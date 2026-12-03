@@ -34,11 +34,22 @@ object MediaStoreHelper {
     }
 
     fun createOutputVideoFile(context: Context): File {
-        val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val fileName = "DUAL_${timeStamp}.mp4"
+        val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
         val storageDir = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: context.filesDir
         val dualCamDir = File(storageDir, "DualCam").apply { if (!exists()) mkdirs() }
-        return File(dualCamDir, fileName)
+        var file = File(dualCamDir, "DUAL_${timeStamp}.mp4")
+        var suffix = 1
+        while (file.exists()) {
+            file = File(dualCamDir, "DUAL_${timeStamp}_${suffix}.mp4")
+            suffix++
+        }
+        return file
+    }
+
+    fun createTempSegmentFile(context: Context): File {
+        val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
+        val segDir = File(context.cacheDir, "dualcam_segments").apply { if (!exists()) mkdirs() }
+        return File(segDir, "SEG_${timeStamp}_${System.nanoTime()}.mp4")
     }
 
     suspend fun saveVideoToMediaStore(context: Context, sourceFile: File): Uri? = withContext(Dispatchers.IO) {

@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Single-file AdMob configuration for DualCam Pro (com.antigravity.dualcam).
-         Replace these Google official test IDs with your per-app AdMob Console IDs
-         under Publisher ID pub-7925407604309207 before Play Store / live ad serving. -->
+         Production App ID, Banner, and Interstitial units under Publisher ID pub-7925407604309207.
+         Rewarded keeps Google's official test unit until a Rewarded unit is added. -->
     <string name="admob_publisher_id" translatable="false">pub-7925407604309207</string>
-    <string name="admob_app_id" translatable="false">ca-app-pub-3940256099942544~3347511713</string>
-    <string name="admob_banner_ad_unit_id" translatable="false">ca-app-pub-3940256099942544/6300978111</string>
-    <string name="admob_interstitial_ad_unit_id" translatable="false">ca-app-pub-3940256099942544/1033173712</string>
+    <string name="admob_app_id" translatable="false">ca-app-pub-7925407604309207~4543704957</string>
+    <string name="admob_banner_ad_unit_id" translatable="false">ca-app-pub-7925407604309207/6024307584</string>
+    <string name="admob_interstitial_ad_unit_id" translatable="false">ca-app-pub-7925407604309207/2097292983</string>
     <string name="admob_rewarded_ad_unit_id" translatable="false">ca-app-pub-3940256099942544/5224354917</string>
 </resources>

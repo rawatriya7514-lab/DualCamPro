@@ -32,6 +32,7 @@ class AdMobConfigTest {
         assertTrue(text.contains("admob_app_id"))
         assertTrue(text.contains("admob_banner_ad_unit_id"))
         assertTrue(text.contains("admob_interstitial_ad_unit_id"))
+        assertTrue(text.contains("admob_native_ad_unit_id"))
         assertTrue(text.contains("admob_rewarded_ad_unit_id"))
         assertTrue(text.contains("ca-app-pub-"))
     }

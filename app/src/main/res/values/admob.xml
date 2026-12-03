@@ -7,5 +7,6 @@
     <string name="admob_app_id" translatable="false">ca-app-pub-7925407604309207~4543704957</string>
     <string name="admob_banner_ad_unit_id" translatable="false">ca-app-pub-7925407604309207/6024307584</string>
     <string name="admob_interstitial_ad_unit_id" translatable="false">ca-app-pub-7925407604309207/2097292983</string>
+    <string name="admob_native_ad_unit_id" translatable="false">ca-app-pub-7925407604309207/3391686646</string>
     <string name="admob_rewarded_ad_unit_id" translatable="false">ca-app-pub-3940256099942544/5224354917</string>
 </resources>

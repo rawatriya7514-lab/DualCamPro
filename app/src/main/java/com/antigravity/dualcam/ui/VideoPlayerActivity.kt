@@ -7,12 +7,15 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
+import com.antigravity.dualcam.ads.AdManager
 import com.antigravity.dualcam.databinding.ActivityPlayerBinding
+import com.google.android.gms.ads.nativead.NativeAd
 import java.io.File
 
 class VideoPlayerActivity : AppCompatActivity() {
     private lateinit var binding: ActivityPlayerBinding
     private var player: ExoPlayer? = null
+    private var activeNativeAd: NativeAd? = null
     private var videoUri: Uri? = null
     private var videoFilePath: String? = null
     private var videoTitle: String? = null
@@ -41,6 +44,11 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
 
         binding.btnBack.setOnClickListener { finish() }
+
+        AdManager.loadNativeAd(this, binding.nativeAdContainer) { nativeAd ->
+            activeNativeAd?.destroy()
+            activeNativeAd = nativeAd
+        }
 
         binding.btnShareVideo.setOnClickListener {
             videoUri?.let { uri ->
@@ -80,6 +88,8 @@ class VideoPlayerActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        activeNativeAd?.destroy()
+        activeNativeAd = null
         player?.release()
         player = null
     }
